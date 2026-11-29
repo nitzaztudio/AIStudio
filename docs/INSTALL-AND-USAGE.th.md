@@ -31,8 +31,8 @@ ffprobe -version
 ```powershell
 New-Item -ItemType Directory -Path C:\AI -Force
 Set-Location C:\AI
-git clone https://github.com/tontheonelove/Ai-H3-Studio-Generator.git
-Set-Location .\Ai-H3-Studio-Generator
+git clone https://github.com/nitzaztudio/AIStudio.git
+Set-Location .\AIStudio
 ```
 
 หรือกด Code → Download ZIP ใน GitHub แล้วแตกไฟล์ก่อนใช้งาน วิธี ZIP จะใช้ `git pull` อัปเดตไม่ได้
@@ -276,4 +276,4 @@ git push origin main
 
 ตรวจ staged files ก่อน commit ทุกครั้ง ห้ามมี `.env`, `backend/config.json`, ฐานข้อมูล, token, รูป/เสียงส่วนตัว, outputs หรือโมเดล `.gguf/.safetensors` ถ้าจะเปลี่ยนซอร์สด้วยให้ใช้ข้อความ commit ที่อธิบายขอบเขตจริง GitHub อาจให้ลงชื่อเข้าใช้ผ่าน Git Credential Manager; ไม่ใส่รหัสผ่านหรือ token ในคำสั่ง/remote URL
 
-หลัง push เปิด [repository](https://github.com/tontheonelove/Ai-H3-Studio-Generator) ตรวจ commit และคู่มือ ถ้าถูกปฏิเสธเพราะมี remote changes ให้ fetch และตรวจความต่างก่อนรวมงาน ไม่ใช้ force push
+หลัง push เปิด [repository](https://github.com/nitzaztudio/AIStudio) ตรวจ commit และคู่มือ ถ้าถูกปฏิเสธเพราะมี remote changes ให้ fetch และตรวจความต่างก่อนรวมงาน ไม่ใช้ force push
