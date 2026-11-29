@@ -32,6 +32,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
+import { CharacterLibrary } from '@/components/characters/character-library'
 
 interface ProjectDetail {
   id: string
@@ -185,6 +186,7 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
         </CardHeader>
 
         <CardContent className="p-5">
+          {project && <div className="mb-6"><CharacterLibrary key={projectId} projectId={projectId} /></div>}
           {error && (
             <div className="mb-4 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

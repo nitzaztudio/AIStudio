@@ -965,11 +965,10 @@ def interrupt_comfyui(prompt_id: Optional[str] = None) -> bool:
     ส่ง POST /interrupt ไปยัง ComfyUI เพื่อหยุดงานที่กำลัง execute อยู่
 
     Note:
-        Studio ส่งงานเข้า ComfyUI แบบ serial (ทีละ 1 งาน)
-        ดังนั้น /interrupt จะหยุดเฉพาะงานของเราเอง ปลอดภัยที่จะเรียก
+        ส่ง prompt_id เพื่อหยุดเฉพาะงานนั้น ไม่กระทบงานเสียงหรือ workflow อื่นในคิว
     """
     try:
-        _http_request("POST", "/interrupt", payload={}, timeout=10.0)
+        _http_request("POST", "/interrupt", payload={"prompt_id": prompt_id} if prompt_id else {}, timeout=10.0)
         print(f"[comfyui] ส่ง interrupt แล้ว (prompt_id={prompt_id})")
         return True
     except ComfyUIError as exc:

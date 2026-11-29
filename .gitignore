@@ -224,3 +224,11 @@ backend/probe_*.py
 .idea/
 *.swp
 *.swo
+# Local browser validation artifacts
+.playwright-cli/
+
+# Local model weights and coding-agent state
+*.gguf
+*.ggml
+.codex/
+.agents/

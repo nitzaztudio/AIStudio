@@ -3,3 +3,4 @@ uvicorn[standard]
 python-multipart
 pydantic-settings
 websockets
+faster-whisper>=1.2.1,<2

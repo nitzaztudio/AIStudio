@@ -500,6 +500,30 @@ def validate_template_structure(
 # Reference validation
 # ========================================
 
+def compose_generation_prompt(prompt: str, negative_prompt: str | None = None) -> str:
+    """BasicGuider has no negative conditioning; express exclusions as prompt instructions."""
+    negative = (negative_prompt or '').strip()
+    if not negative:
+        return prompt
+    return prompt.rstrip() + '\n\nAvoid the following in the generated video and audio:\n' + negative
+
+
+def normalize_reference_name(filename: str) -> str:
+    """Keep ComfyUI input subfolders while rejecting absolute/traversal paths."""
+    name = str(filename).strip().replace('\\', '/')
+    if not name or ':' in name or any(part in ('', '.', '..') for part in name.split('/')):
+        raise WorkflowValidationError('ชื่อไฟล์อ้างอิงต้องเป็นเส้นทางภายใน ComfyUI/input')
+    return name
+
+
+def _local_reference_path(filename: str) -> Path:
+    root = config.COMFYUI_INPUT_DIR.resolve()
+    target = (root / normalize_reference_name(filename)).resolve()
+    if not target.is_relative_to(root):
+        raise WorkflowValidationError('เส้นทางไฟล์อ้างอิงออกนอก ComfyUI/input')
+    return target
+
+
 def validate_reference_files(reference_filenames: list[str]) -> dict[str, Any]:
     """
     ตรวจสอบว่า reference files มีอยู่ใน ComfyUI/input จริง
@@ -537,9 +561,9 @@ def validate_reference_files(reference_filenames: list[str]) -> dict[str, Any]:
     if getattr(config, "COMFYUI_IS_REMOTE", False):
         checked = [
             {
-                "filename": Path(name).name,
+                "filename": normalize_reference_name(name),
                 "exists": True,
-                "path": f"comfyui-input:{Path(name).name}",
+                "path": f"comfyui-input:{normalize_reference_name(name)}",
                 "remote": True,
             }
             for name in reference_filenames
@@ -558,8 +582,8 @@ def validate_reference_files(reference_filenames: list[str]) -> dict[str, Any]:
     errors: list[str] = []
 
     for filename in reference_filenames:
-        clean_name = Path(filename).name
-        file_path = input_dir / clean_name
+        clean_name = normalize_reference_name(filename)
+        file_path = _local_reference_path(clean_name)
         exists = file_path.exists() and file_path.is_file()
 
         checked.append({
@@ -658,7 +682,7 @@ def _prepare_reference_filenames(reference_filenames: list[str]) -> list[str]:
     ไม่ทำซ้ำรูปเดิมแล้ว เพราะ reference tokens วิ่งผ่านทุก sampling step
     """
     cleaned = [
-        Path(name).name
+        normalize_reference_name(name)
         for name in (reference_filenames or [])
         if str(name).strip()
     ]
@@ -963,7 +987,7 @@ def build_ref2va_workflow(
     )
 
     # === Audio References (สูงสุด 3) ===
-    audio_refs = [Path(a).name for a in (audio_reference_filenames or []) if a][:MAX_REF_AUDIOS]
+    audio_refs = [normalize_reference_name(a) for a in (audio_reference_filenames or []) if a][:MAX_REF_AUDIOS]
     for i, audio_file in enumerate(audio_refs):
         audio_node_id = str(300 + i)
         workflow[audio_node_id] = {
@@ -1230,7 +1254,7 @@ def _inject_load_image(
         node_id = str(int(node_id) + 1)
 
     workflow[node_id] = {
-        "inputs": {"image": Path(filename).name},
+        "inputs": {"image": normalize_reference_name(filename)},
         "class_type": "LoadImage",
     }
     return node_id
@@ -1240,12 +1264,12 @@ def _ensure_frame_available(filename: str) -> None:
     """
     ตรวจว่าไฟล์เฟรมมีอยู่ใน ComfyUI input (เฉพาะ local mode)
     """
-    clean = Path(str(filename).strip()).name
+    clean = normalize_reference_name(filename)
 
     if getattr(config, "COMFYUI_IS_REMOTE", False):
         return
 
-    if not (config.COMFYUI_INPUT_DIR / clean).exists():
+    if not _local_reference_path(clean).exists():
         raise WorkflowValidationError(f"ไม่พบไฟล์เฟรมใน ComfyUI/input: {clean}")
 
 
@@ -1402,7 +1426,7 @@ def build_fl2va_gguf_workflow(
 
     wf = _load_gguf_template("minimax_h3_fl2va_gguf.api.json")
     wf[NODE_GGUF_FL2VA_PROMPT]["inputs"]["prompt"] = prompt.strip()
-    wf[NODE_GGUF_FL2VA_FIRST_FRAME]["inputs"]["image"] = Path(first_frame_filename).name
+    wf[NODE_GGUF_FL2VA_FIRST_FRAME]["inputs"]["image"] = normalize_reference_name(first_frame_filename)
     wf[NODE_GGUF_FL2VA_SEED]["inputs"]["noise_seed"] = _gguf_resolve_seed(seed)
     wf[NODE_GGUF_FL2VA_DURATION]["inputs"]["value"] = _gguf_resolve_duration(duration)
     wf[NODE_GGUF_FL2VA_RESOLUTION]["inputs"]["aspect_ratio"] = aspect_ratio
@@ -1420,7 +1444,7 @@ def build_ref2va_gguf_workflow(
     if not prompt or not prompt.strip():
         raise WorkflowValidationError("prompt ห้ามว่างเปล่า")
 
-    refs = [Path(r).name for r in (reference_filenames or []) if r][:MAX_REFERENCE_IMAGES]
+    refs = [normalize_reference_name(r) for r in (reference_filenames or []) if r][:MAX_REFERENCE_IMAGES]
     if not refs:
         raise WorkflowValidationError("REF2VA (Low VRAM) ต้องมี reference อย่างน้อย 1 รูป")
 
@@ -1455,7 +1479,7 @@ def build_ref2va_gguf_workflow(
     wf[NODE_GGUF_REF2VA_SAVE]["inputs"]["filename_prefix"] = filename_prefix
 
     # === Audio References (สูงสุด 3) ===
-    audio_refs = [Path(a).name for a in (audio_reference_filenames or []) if a][:MAX_REF_AUDIOS]
+    audio_refs = [normalize_reference_name(a) for a in (audio_reference_filenames or []) if a][:MAX_REF_AUDIOS]
     for i, audio_file in enumerate(audio_refs):
         audio_node_id = str(300 + i)
         wf[audio_node_id] = {

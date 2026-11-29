@@ -26,6 +26,7 @@ import { prisma } from '@/lib/prisma'
  * หมายเหตุ: ใช้ snake_case ตามโครงสร้าง FastAPI response
  */
 interface HistoryUpsertPayload {
+  project_id?: string | null
   id: string
   prompt: string
   negative_prompt?: string | null
@@ -201,9 +202,12 @@ export async function POST(request: NextRequest) {
 
     const durationValue = normalizeDuration(payload.duration)
 
+    const selectedProject = typeof payload.project_id === 'string'
+      ? await prisma.project.findUnique({where:{id:payload.project_id},select:{id:true}})
+      : null
     const recordData = {
       id: payload.id,
-      projectId: null,
+      projectId: selectedProject?.id ?? null,
 
       type: normalizeText(payload.type, 50) ?? 'TEXT2VID',
       prompt: normalizeText(payload.prompt) ?? '',

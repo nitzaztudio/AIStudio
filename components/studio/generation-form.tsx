@@ -51,6 +51,8 @@ import { useHotkeys } from '@/lib/use-hotkeys'
 import { DropZone } from '@/components/ui/drop-zone'
 import { PromptEnhanceDialog } from '@/components/studio/prompt-enhance-dialog'
 import { cn } from '@/lib/utils'
+import { ProjectPicker, CharacterPicker } from '@/components/characters/character-picker'
+import type { CharacterSelection } from '@/lib/characters'
 
 // ========================================
 // Constants
@@ -140,6 +142,7 @@ interface FrameSlotValue {
 }
 
 interface HistoryUpsertPayload {
+  project_id?: string | null
   id: string
   prompt: string
   negative_prompt?: string | null
@@ -317,6 +320,14 @@ function FrameSlotCard(props: {
 // ========================================
 
 export function GenerationForm() {
+  const [projectId, setProjectId] = React.useState('')
+  const [cast, setCast] = React.useState<CharacterSelection[]>([])
+  React.useEffect(() => {
+    const project = new URLSearchParams(window.location.search).get('project')
+    if (!project) return
+    const timer = window.setTimeout(() => setProjectId(project),0)
+    return () => window.clearTimeout(timer)
+  }, [])
   const [prompt, setPrompt] = React.useState('')
   const [negativePrompt, setNegativePrompt] = React.useState('')
   const [type, setType] = React.useState<GenerationType>(DEFAULT_TYPE)
@@ -590,7 +601,7 @@ export function GenerationForm() {
       return
     }
 
-    if (needsReference && references.length === 0) {
+    if (needsReference && references.length === 0 && cast.length === 0) {
       const msg = 'REF2VA ต้องมี reference อย่างน้อย 1 ไฟล์'
       setError(msg)
       toast.error(msg)
@@ -642,8 +653,9 @@ export function GenerationForm() {
       }
 
       const job = await createGeneration({
+        project_id: projectId || null, characters: cast,
         prompt: trimmedPrompt,
-        negative_prompt: needsReference ? negativePrompt.trim() || undefined : undefined,
+        negative_prompt: (needsReference || isFl2va) ? negativePrompt.trim() || undefined : undefined,
         type,
         resolution,
         aspect_ratio: aspectRatio,
@@ -693,6 +705,8 @@ export function GenerationForm() {
 
         <CardContent className="p-5">
           <form ref={formRef} onSubmit={handleSubmit} className="grid gap-5">
+            <ProjectPicker value={projectId} onChange={id => {setProjectId(id);setCast([])}} />
+            <CharacterPicker projectId={projectId} value={cast} mode={type} onChange={characters => {setCast(characters);if (characters.length && baseType === 'T2V') setType(type.endsWith('_LOW') ? 'REF2VA_LOW' : 'REF2VA')}} />
             {/* Prompt */}
             <div className="grid gap-2">
               <div className="flex items-center justify-between gap-2">
@@ -729,8 +743,8 @@ export function GenerationForm() {
               )}
             </div>
 
-            {/* Negative prompt (REF2VA เท่านั้น) */}
-            {needsReference && (
+            {/* Avoidance instructions for REF2VA and FL2VA */}
+            {(needsReference || isFl2va) && (
               <div className="grid gap-2">
                 <label htmlFor="negative-prompt" className="text-sm font-medium">
                   Negative Prompt (ไม่บังคับ)
@@ -742,6 +756,7 @@ export function GenerationForm() {
                   placeholder="สิ่งที่ไม่อยากให้เกิดในวิดีโอ"
                   className="min-h-20 resize-y"
                 />
+                <p className="text-xs text-muted-foreground">ระบบจะรวมรายการนี้เป็นข้อควรหลีกเลี่ยงในคำสั่งสร้างวิดีโอของ H3</p>
               </div>
             )}
 
@@ -757,7 +772,7 @@ export function GenerationForm() {
                   onChange={(event) => {
                     const next = event.target.value as GenerationType
                     const nextBase = next.endsWith('_LOW') ? next.slice(0, -4) : next
-                    setType(next)
+                    setType(nextBase === 'T2V' && cast.length ? (next.endsWith('_LOW') ? 'REF2VA_LOW' : 'REF2VA') : next)
                     if (nextBase !== 'FL2VA') {
                       clearFirstFrame()
                       clearLastFrame()

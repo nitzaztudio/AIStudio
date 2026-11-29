@@ -89,7 +89,7 @@ def _select_reference_images(job: "QueueJob") -> list[str]:
     เลือก reference image จาก job.reference_names (สูงสุด 2 ไฟล์)
     """
     names = [
-        Path(str(name)).name
+        workflow_service.normalize_reference_name(name)
         for name in (job.reference_names or [])
         if str(name).strip()
     ]
@@ -112,7 +112,7 @@ def _select_audio_references(job: "QueueJob") -> list[str]:
     เลือก audio reference จาก job.audio_reference_names (สูงสุด 3 ไฟล์)
     """
     names = [
-        Path(str(name)).name
+        workflow_service.normalize_reference_name(name)
         for name in (getattr(job, "audio_reference_names", None) or [])
         if str(name).strip()
     ]
@@ -448,11 +448,13 @@ def process_job(job: "QueueJob") -> None:
     job.message = "ตรวจสอบการเชื่อมต่อ ComfyUI"
     comfyui_client.get_system_stats()
 
+    effective_prompt = workflow_service.compose_generation_prompt(job.prompt, getattr(job, 'negative_prompt', None))
+
     if workflow_type == WORKFLOW_T2V:
         job.message = "ประกอบ workflow T2V จาก template"
 
         workflow = workflow_service.build_t2v_workflow(
-            prompt=job.prompt,
+            prompt=effective_prompt,
             seed=job.seed,
             duration=requested_duration,
             aspect_ratio=getattr(job, "aspect_ratio", None) or DEFAULT_ASPECT_RATIO,
@@ -479,7 +481,7 @@ def process_job(job: "QueueJob") -> None:
         job.message = "ประกอบ workflow FL2VA (first/last frame)"
 
         workflow = workflow_service.build_fl2va_workflow(
-            prompt=job.prompt,
+            prompt=effective_prompt,
             first_frame_filename=first_name,
             last_frame_filename=last_name,
             seed=job.seed,
@@ -505,7 +507,7 @@ def process_job(job: "QueueJob") -> None:
         job.message = "ประกอบ workflow REF2VA จาก template"
 
         workflow = workflow_service.build_ref2va_workflow(
-            prompt=job.prompt,
+            prompt=effective_prompt,
             reference_filenames=reference_images,
             audio_reference_filenames=audio_references,
             seed=job.seed,
@@ -523,7 +525,7 @@ def process_job(job: "QueueJob") -> None:
     elif workflow_type == WORKFLOW_T2V_LOW:
         job.message = "ประกอบ workflow T2V (Low VRAM / GGUF)"
         workflow = workflow_service.build_t2v_gguf_workflow(
-            prompt=job.prompt, seed=job.seed,
+            prompt=effective_prompt, seed=job.seed,
             duration=getattr(job, "duration_seconds", None) or 5,
             aspect_ratio=getattr(job, "aspect_ratio", None) or "16:9 (Widescreen)",
             megapixels=_megapixels_for_resolution(job.resolution),
@@ -540,7 +542,7 @@ def process_job(job: "QueueJob") -> None:
 
         job.message = "ประกอบ workflow FL2VA (Low VRAM / GGUF)"
         workflow = workflow_service.build_fl2va_gguf_workflow(
-            prompt=job.prompt, first_frame_filename=first_name, seed=job.seed,
+            prompt=effective_prompt, first_frame_filename=first_name, seed=job.seed,
             duration=getattr(job, "duration_seconds", None) or 5,
             aspect_ratio=getattr(job, "aspect_ratio", None) or "16:9 (Widescreen)",
             megapixels=_megapixels_for_resolution(job.resolution),
@@ -556,7 +558,7 @@ def process_job(job: "QueueJob") -> None:
         audio_references = _select_audio_references(job)
         job.message = "ประกอบ workflow REF2VA (Low VRAM / GGUF)"
         workflow = workflow_service.build_ref2va_gguf_workflow(
-            prompt=job.prompt, reference_filenames=reference_images,
+            prompt=effective_prompt, reference_filenames=reference_images,
             audio_reference_filenames=audio_references, seed=job.seed,
             duration=getattr(job, "duration_seconds", None) or 5,
             aspect_ratio=getattr(job, "aspect_ratio", None) or "16:9 (Widescreen)",

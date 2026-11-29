@@ -1,3 +1,5 @@
+import type { CharacterSelection } from '@/lib/characters'
+
 /**
  * ========================================
  * Short Film Draft (localStorage)
@@ -29,6 +31,8 @@ export interface AudioDraft {
 }
 
 export interface SceneDraft {
+  negativePrompt: string
+  characters: CharacterSelection[]
   type: string
   prompt: string
   duration: number
@@ -47,6 +51,7 @@ export interface SceneDraft {
 }
 
 export interface ShortFilmDraft {
+  projectId: string
   title: string
   sharedRes: string
   sharedAspect: string
@@ -61,7 +66,9 @@ function baseTypeOf(type: string): string {
 export function makeEmptyScene(): SceneDraft {
   return {
     type: 'T2V',
+    characters: [],
     prompt: '',
+    negativePrompt: '',
     duration: 5,
     useOverride: false,
     res: '0.5 MP',
@@ -77,6 +84,7 @@ export function makeEmptyScene(): SceneDraft {
 export function defaultDraft(): ShortFilmDraft {
   return {
     title: '',
+    projectId: '',
     sharedRes: '0.5 MP',
     sharedAspect: '16:9 (Widescreen)',
     useShared: true,
@@ -98,6 +106,8 @@ export function loadDraft(): ShortFilmDraft {
       const incoming = (scenes[i] ?? {}) as Partial<SceneDraft>
       const scene: SceneDraft = { ...empty, ...incoming }
 
+      scene.negativePrompt = typeof scene.negativePrompt === 'string' ? scene.negativePrompt : ''
+      scene.characters = Array.isArray(scene.characters) ? scene.characters.filter(item => item && typeof item.id === 'string' && /^[a-f0-9]{32}$/.test(item.id)).slice(0,9).map(item => ({id:item.id,outfit:typeof item.outfit === 'string' ? item.outfit : ''})) : []
       if (!Array.isArray(scene.refImages)) scene.refImages = []
       if (!Array.isArray(scene.audioRefs)) scene.audioRefs = []
 
@@ -123,6 +133,7 @@ export function loadDraft(): ShortFilmDraft {
 
     return {
       title: parsed.title ?? '',
+      projectId: typeof parsed.projectId === 'string' ? parsed.projectId : '',
       sharedRes: parsed.sharedRes ?? base.sharedRes,
       sharedAspect: parsed.sharedAspect ?? base.sharedAspect,
       useShared: parsed.useShared ?? true,

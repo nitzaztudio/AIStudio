@@ -15,9 +15,12 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   Clapperboard,
+  AudioLines,
   FolderOpen,
   History,
   Film,
+  BookOpen,
+  Scissors,
   Image as ImageIcon,
   Images,
   LayoutDashboard,
@@ -28,9 +31,12 @@ import {
 import { cn } from '@/lib/utils'
 
 const NAV_ITEMS = [
+  { href: '/editor', label: 'Auto Video Editor', icon: Scissors },
   { href: '/', label: 'แดชบอร์ด', icon: LayoutDashboard },
   { href: '/studio', label: 'สร้างคลิปสั้น', icon: Clapperboard },
+  { href: '/speech', label: 'สร้างเสียงพูด', icon: AudioLines },
   { href: '/shortfilm', label: 'สร้างหนังสั้น', icon: Film },
+  { href: '/story', label: 'วางเรื่องทั้งเรื่อง', icon: BookOpen },
   { href: '/projects', label: 'โปรเจค', icon: FolderOpen },
   { href: '/history', label: 'ประวัติ', icon: History },
   { href: '/media', label: 'มีเดีย', icon: ImageIcon },

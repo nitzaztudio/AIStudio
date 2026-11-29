@@ -74,6 +74,8 @@ class QueueJob:
     output_filename: Optional[str] = None
     duration: Optional[float] = None
     stage: Optional[str] = None
+    project_id: Optional[str] = None
+    characters: list[dict[str, Any]] = field(default_factory=list)
 
 
 class QueueService:
@@ -136,6 +138,8 @@ class QueueService:
         aspect_ratio: Optional[str] = None,
         first_frame_name: Optional[str] = None,
         last_frame_name: Optional[str] = None,
+        project_id: Optional[str] = None,
+        characters: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
         """
         สร้างงานใหม่เข้า queue
@@ -146,6 +150,8 @@ class QueueService:
         job = QueueJob(
             id=self._generate_id(),
             prompt=prompt.strip(),
+            project_id=project_id,
+            characters=characters or [],
             negative_prompt=negative_prompt.strip() if negative_prompt else None,
             type=type_,
             resolution=resolution,

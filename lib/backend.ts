@@ -75,6 +75,8 @@ export interface BackendHealthResult {
  * โครงสร้างข้อมูลงาน 1 งานจาก backend queue
  */
 export interface QueueJobResponse {
+  project_id?: string | null
+  characters?: {id:string;name:string;outfit:string;voice_id?:string|null}[]
   id: string
   prompt: string
   negative_prompt?: string | null
@@ -110,6 +112,8 @@ export interface QueueJobResponse {
  * Payload สำหรับสร้างงาน generate ใหม่
  */
 export interface CreateGenerationPayload {
+  project_id?: string | null
+  characters?: {id:string;outfit:string}[]
   prompt: string
   negative_prompt?: string
   type: string
@@ -275,7 +279,7 @@ export async function createGeneration(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),
-  })
+  }, payload.characters?.length ? 180000 : 10000)
 }
 
 /**

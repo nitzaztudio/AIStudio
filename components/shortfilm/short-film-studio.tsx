@@ -12,6 +12,7 @@
  */
 
 import * as React from 'react'
+import Link from 'next/link'
 import {
   AlertCircle,
   Film,
@@ -53,6 +54,8 @@ import {
   type SceneDraft,
 } from '@/lib/shortfilm-draft'
 import { cn } from '@/lib/utils'
+import { ProjectPicker, CharacterPicker } from '@/components/characters/character-picker'
+import type { CharacterSelection } from '@/lib/characters'
 
 // ========================================
 // Constants
@@ -109,6 +112,8 @@ interface AudioState {
 }
 
 interface SceneState {
+  negativePrompt: string
+  characters: CharacterSelection[]
   type: SceneType
   prompt: string
   duration: number
@@ -133,7 +138,9 @@ function sceneBaseType(type: string): string {
 function draftToState(d: SceneDraft): SceneState {
   return {
     type: d.type as SceneType,
+    characters: d.characters ?? [],
     prompt: d.prompt,
+    negativePrompt: d.negativePrompt ?? '',
     duration: d.duration,
     useOverride: d.useOverride,
     res: d.res,
@@ -162,7 +169,9 @@ function draftToState(d: SceneDraft): SceneState {
 function stateToDraft(s: SceneState): SceneDraft {
   return {
     type: s.type,
+    characters: s.characters,
     prompt: s.prompt,
+    negativePrompt: s.negativePrompt,
     duration: s.duration,
     useOverride: s.useOverride,
     res: s.res,
@@ -285,6 +294,7 @@ function SceneSlot(props: {
 // ========================================
 
 interface SceneCardProps {
+  projectId: string
   index: number
   scene: SceneState
   job?: QueueJobResponse
@@ -307,7 +317,7 @@ interface SceneCardProps {
 
 function SceneCard(props: SceneCardProps) {
   const {
-    index, scene, job, submitting, extracting, canPullPrev, uploadingSlot,
+    projectId, index, scene, job, submitting, extracting, canPullPrev, uploadingSlot,
     onUpdate, onPickFile, onClearSlot, onPickRefImages, onRemoveRefImage,
     onPickAudio, onRemoveAudio, onPullPrev, onSubmit, onClearScene, onEnhance,
   } = props
@@ -379,6 +389,8 @@ function SceneCard(props: SceneCardProps) {
           </select>
         </div>
 
+        <CharacterPicker projectId={projectId} value={scene.characters} mode={scene.type} label={`ตัวละครฉาก ${index+1}`}
+          onChange={characters => onUpdate({characters,...(characters.length && isT2v ? {type:scene.type.endsWith('_LOW') ? 'REF2VA_LOW' : 'REF2VA'} : {})})} />
         {/* prompt + AI enhance */}
         <div className="grid gap-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -404,6 +416,12 @@ function SceneCard(props: SceneCardProps) {
           />
         </div>
 
+        <div className="grid gap-1.5">
+          <label htmlFor={`scene-negative-${index}`} className="text-xs font-medium">Negative Prompt ฉาก {index + 1} (ไม่บังคับ)</label>
+          <Textarea id={`scene-negative-${index}`} value={scene.negativePrompt} onChange={event => onUpdate({negativePrompt:event.target.value})}
+            placeholder="สิ่งที่ไม่อยากให้เกิด เช่น หน้าตาเปลี่ยน ภาพเบลอ ซับไตเติล" className="min-h-16 resize-y text-xs" />
+          <p className="text-[11px] text-muted-foreground">รวมเป็นข้อควรหลีกเลี่ยงในคำสั่งสร้างวิดีโอของ H3</p>
+        </div>
         {/* T2V: ไม่ต้องใช้รูป */}
         {isT2v && (
           <p className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2 text-center text-[10px] text-muted-foreground">
@@ -716,9 +734,17 @@ function SceneCard(props: SceneCardProps) {
 // Main component
 // ========================================
 
+const subscribeToHydration = () => () => {}
+
 export function ShortFilmStudio() {
+  const hydrated = React.useSyncExternalStore(subscribeToHydration, () => true, () => false)
+  return hydrated ? <ShortFilmEditor /> : <p className="p-4 text-sm text-muted-foreground">กำลังเปิดร่างหนังสั้น…</p>
+}
+
+function ShortFilmEditor() {
   const initial = React.useMemo(() => loadDraft(), [])
 
+  const [projectId, setProjectId] = React.useState(initial.projectId ?? '')
   const [title, setTitle] = React.useState(initial.title)
   const [sharedRes, setSharedRes] = React.useState(initial.sharedRes)
   const [sharedAspect, setSharedAspect] = React.useState(initial.sharedAspect)
@@ -726,6 +752,13 @@ export function ShortFilmStudio() {
   const [scenes, setScenes] = React.useState<SceneState[]>(() =>
     initial.scenes.map(draftToState)
   )
+
+  React.useEffect(() => {
+    const project = new URLSearchParams(window.location.search).get('project')
+    if (!project || project === initial.projectId) return
+    const timer = window.setTimeout(() => {setProjectId(project);setScenes(current=>current.map(scene=>({...scene,characters:[]})))},0)
+    return () => window.clearTimeout(timer)
+  }, [initial.projectId])
 
   const [jobs, setJobs] = React.useState<QueueJobResponse[]>([])
   const [submittingScene, setSubmittingScene] = React.useState<number | null>(null)
@@ -742,6 +775,7 @@ export function ShortFilmStudio() {
   React.useEffect(() => {
     const t = window.setTimeout(() => {
       saveDraft({
+        projectId,
         title,
         sharedRes,
         sharedAspect,
@@ -750,7 +784,7 @@ export function ShortFilmStudio() {
       })
     }, 400)
     return () => window.clearTimeout(t)
-  }, [title, sharedRes, sharedAspect, useShared, scenes])
+  }, [projectId, title, sharedRes, sharedAspect, useShared, scenes])
 
   // ========================================
   // Poll queue
@@ -978,7 +1012,9 @@ export function ShortFilmStudio() {
     const aspect = scene.useOverride ? scene.aspect : sharedAspect
 
     const base = {
+      project_id: projectId || null, characters: scene.characters,
       prompt: scene.prompt.trim(),
+      negative_prompt: scene.negativePrompt.trim() || undefined,
       type: scene.type,
       resolution: res,
       aspect_ratio: aspect,
@@ -1034,7 +1070,7 @@ export function ShortFilmStudio() {
     const baseType = sceneBaseType(scene.type)
 
     if (baseType === 'FL2VA' && !scene.slotA && !scene.slotB) return 'FL2VA ต้องมี first/last frame'
-    if (baseType === 'REF2VA' && scene.refImages.length === 0) return 'REF2VA ต้องมี reference อย่างน้อย 1'
+    if (baseType === 'REF2VA' && scene.refImages.length === 0 && scene.characters.length === 0) return 'REF2VA ต้องมี reference อย่างน้อย 1'
     return null
   }
 
@@ -1115,6 +1151,7 @@ export function ShortFilmStudio() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: `merge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          project_id: projectId || null,
           prompt: title.trim() || `Merged ${done.length} scenes`,
           negative_prompt: null,
           type: 'MERGE',
@@ -1205,9 +1242,11 @@ export function ShortFilmStudio() {
           <p className="text-sm text-muted-foreground">
             วาง 4 ฉาก กดเพิ่มเข้าคิวเรียงกัน — ฉากไหนส่งก่อนได้คิวก่อน · เสร็จแล้วรวมเป็นคลิปเดียว
           </p>
+          <Link href="/story" className="text-sm text-primary underline underline-offset-4">วางเนื้อเรื่องและ Prompt ทั้งเรื่อง แล้วตรวจแก้ก่อนผลิตรายช็อต</Link>
         </CardHeader>
 
         <CardContent className="grid gap-4 p-5">
+          <ProjectPicker value={projectId} onChange={id=>{setProjectId(id);setScenes(current=>current.map(scene=>({...scene,characters:[]})))}} />
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="grid gap-1.5">
               <label className="text-xs font-medium">ชื่อเรื่อง (ไม่บังคับ)</label>
@@ -1268,6 +1307,7 @@ export function ShortFilmStudio() {
       <div className="grid gap-4 lg:grid-cols-2">
         {scenes.map((scene, i) => (
           <SceneCard
+            projectId={projectId}
             key={i}
             index={i}
             scene={scene}

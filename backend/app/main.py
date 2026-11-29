@@ -18,9 +18,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import config
-from app.routers import generations, llm, media, system, uploads, workflows
+from app.routers import characters, editor, generations, llm, media, speech, story, system, uploads, workflows
 from app.services.llm_service import llm_service
 from app.services.queue_service import queue_service
+from app.services.speech_service import speech_service
 
 
 @asynccontextmanager
@@ -43,6 +44,9 @@ async def lifespan(app: FastAPI):
     (config.OUTPUTS_DIR / "thumbnails").mkdir(parents=True, exist_ok=True)
 
     queue_service.start_worker()
+    speech_service.start_worker()
+    editor.editor_service.start_worker()
+    story.story_service.start()
 
     watchdog_task = None
     if hasattr(llm_service, "idle_watchdog"):
@@ -65,6 +69,9 @@ async def lifespan(app: FastAPI):
                 # ขณะ shutdown ไม่ควรให้ error มาบล็อกการปิด app
                 pass
 
+        story.story_service.stop()
+        editor.editor_service.stop_worker()
+        speech_service.stop_worker()
         queue_service.stop_worker()
 
 
@@ -91,6 +98,10 @@ app.add_middleware(
 )
 
 # ลงทะเบียน router แต่ละระบบ
+app.include_router(characters.router, prefix="/api/characters", tags=["characters"])
+app.include_router(speech.router, prefix="/api/speech", tags=["speech"])
+app.include_router(editor.router, prefix="/api/editor", tags=["editor"])
+app.include_router(story.router, prefix="/api/story", tags=["story"])
 app.include_router(system.router, prefix="/api/system", tags=["system"])
 app.include_router(generations.router, prefix="/api/generations", tags=["generations"])
 app.include_router(llm.router, prefix="/api/llm", tags=["llm"])

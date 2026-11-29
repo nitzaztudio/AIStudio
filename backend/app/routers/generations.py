@@ -21,15 +21,24 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services import workflow_service
+from app.services.character_service import character_store, CharacterError
+from app.services.comfyui_client import ComfyUIError
 from app.services.queue_service import queue_service
 
 router = APIRouter()
+
+
+class CharacterSelection(BaseModel):
+    id: str = Field(pattern='^[a-f0-9]{32}$')
+    outfit: str = Field(default='', max_length=80)
 
 
 class CreateGenerationRequest(BaseModel):
     """
     Request body สำหรับสร้างงาน generate ใหม่
     """
+    project_id: str | None = Field(default=None, pattern='^[A-Za-z0-9_-]{1,100}$')
+    characters: list[CharacterSelection] = Field(default_factory=list, max_length=9)
     prompt: str = Field(..., min_length=1, description="prompt หลัก")
     negative_prompt: Optional[str] = Field(None, description="negative prompt")
     type: str = Field("REF2VID", description="ประเภทงาน เช่น REF2VID")
@@ -90,6 +99,25 @@ def create_generation(
     except workflow_service.WorkflowValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    cast_snapshot = []
+    if payload.characters:
+        if not payload.project_id:
+            raise HTTPException(400, detail='กรุณาเลือกโปรเจกต์ของตัวละคร')
+        if wtype == workflow_service.WORKFLOW_T2V:
+            wtype = workflow_service.WORKFLOW_REF2VA
+        elif wtype == workflow_service.WORKFLOW_T2V_LOW:
+            wtype = workflow_service.WORKFLOW_REF2VA_LOW
+        try:
+            prepared = character_store.prepare(payload.project_id, [c.model_dump() for c in payload.characters],
+                                               payload.prompt, wtype, payload.reference_names or [],
+                                               payload.audio_reference_names or [])
+        except (CharacterError, ValueError, ComfyUIError, OSError) as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        payload.prompt = prepared['prompt']
+        payload.reference_names = prepared['reference_names']
+        payload.audio_reference_names = prepared['audio_reference_names']
+        cast_snapshot = prepared['characters']
+
     if wtype in (workflow_service.WORKFLOW_FL2VA, workflow_service.WORKFLOW_FL2VA_LOW):
         has_frames = bool(
             payload.first_frame_name
@@ -103,6 +131,7 @@ def create_generation(
             )
 
     return queue_service.create_job(
+        project_id=payload.project_id, characters=cast_snapshot,
         prompt=payload.prompt,
         type_=wtype,
         resolution=payload.resolution,

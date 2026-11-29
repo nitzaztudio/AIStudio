@@ -2,7 +2,7 @@
   "comfyui_root": "C:\\ComfyUI\\ComfyUI",
   "comfyui_app_dir": "",
   "comfyui_api_base_url": "http://127.0.0.1:8188",
-  "comfyui_input_dir": "C:\\ComfyUI\\ComfyUI",
+  "comfyui_input_dir": "C:\\ComfyUI\\ComfyUI\\input",
   "comfyui_output_dir": "",
   "comfyui_models_dir": "",
   "comfyui_request_timeout_seconds": 10.0,
@@ -38,6 +38,9 @@
   "lora_filename": "pika_h3_flex_ref2va_v1_bf16.safetensors",
   "project_models_dir": "",
   "outputs_dir": "",
+  "editor_whisper_model": "small",
+  "editor_font_path": "",
+  "editor_font_family": "Noto Sans Thai",
   "llm_models_dir": "",
   "llm_model_filename": "gemma-3-4b-it-Q4_K_M.gguf",
   "llm_n_gpu_layers": -1,
@@ -50,5 +53,5 @@
   "comfyui_mode": "local",
   "runpod_pod_id": "",
   "comfyui_auth_token": "",
-  "ffmpeg_path": "C:\\Program Files\\ffmpeg"
+  "ffmpeg_path": ""
 }

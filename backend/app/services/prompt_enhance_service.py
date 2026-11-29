@@ -143,12 +143,13 @@ def build_enhance_workflow(
     max_length: int = 1024,
     temperature: float = 0.7,
     seed: int = 0,
+    allow_text_only: bool = False,
 ) -> dict[str, Any]:
     if not instruction or not instruction.strip():
         raise PromptEnhanceError("instruction ห้ามว่างเปล่า")
 
     names = [str(n).strip() for n in image_filenames if str(n).strip()]
-    if not names:
+    if not names and not allow_text_only:
         raise PromptEnhanceError("ต้องมีรูปอ้างอิงอย่างน้อย 1 รูป")
 
     if len(names) > MAX_IMAGES:
@@ -266,6 +267,7 @@ def run_enhance(
     temperature: float = 0.7,
     seed: int = 0,
     timeout: float = 300.0,
+    allow_text_only: bool = False,
 ) -> dict[str, Any]:
     workflow = build_enhance_workflow(
         instruction=instruction,
@@ -274,6 +276,7 @@ def run_enhance(
         max_length=max_length,
         temperature=temperature,
         seed=seed,
+        allow_text_only=allow_text_only,
     )
 
     prompt_id, _client_id, _resp = comfyui_client.submit_prompt(workflow)

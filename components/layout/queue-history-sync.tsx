@@ -23,6 +23,7 @@ const POLL_INTERVAL_MS = 3000
 const FINISHED_STATUSES = new Set(['DONE', 'CANCELLED', 'FAILED'])
 
 interface HistoryUpsertPayload {
+  project_id?: string | null
   id: string
   prompt: string
   negative_prompt?: string | null
@@ -65,6 +66,7 @@ export function QueueHistorySync() {
         finished.map(async (job) => {
           const payload: HistoryUpsertPayload = {
             id: job.id,
+            project_id: job.project_id,
             prompt: job.prompt,
             negative_prompt: job.negative_prompt ?? null,
             type: job.type,
