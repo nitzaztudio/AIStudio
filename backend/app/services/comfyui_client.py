@@ -853,6 +853,15 @@ def download_output_file(
 
     return content_type
 
+
+def get_input_image(name: str) -> tuple[bytes, str]:
+    """Read an already validated input image through the configured ComfyUI."""
+    path = Path(name)
+    params = urllib.parse.urlencode({'filename': path.name,
+        'subfolder': str(path.parent).replace('\\', '/') if str(path.parent) != '.' else '',
+        'type': 'input'})
+    return _http_request('GET', f'/view?{params}', timeout=30.0, binary=True)
+
 # ========================================
 # Remote upload (RunPod Pod / remote ComfyUI)
 # ========================================

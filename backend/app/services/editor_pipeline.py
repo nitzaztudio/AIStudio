@@ -73,12 +73,28 @@ class EditorPipeline:
             issues.append('FFmpeg ไม่มี libass สำหรับฝังซับ')
         if not font or not font.is_file():
             issues.append('ตั้งค่า editor_font_path เป็นฟอนต์ภาษาไทยเพื่อฝังซับ')
-        self._caps = dict(tools_version=3, render_ready=render, transcribe_ready=render and whisper,
+        from app.services.editor_layers import font_scale
+        layer_fonts=[]
+        for key in ('thai','sans'):
+            path,name=self.layer_font(key)
+            layer_fonts.append(dict(key=key,family=name,line_height=font_scale(path) if path and path.is_file() else 1.2))
+        self._caps = dict(tools_version=6, render_ready=render, transcribe_ready=render and whisper,
                           burn_ready=render and libass and bool(font and font.is_file()),
                           model=model if not local else 'local model', model_cached=cached,
-                          font_family=family, issues=issues, max_shots=100)
+                          font_family=family, issues=issues, max_shots=100,
+                          layer_fonts=layer_fonts,
+                          layers_ready=render and libass and bool(font and font.is_file()))
         self._caps_time = time.monotonic()
         return dict(self._caps)
+
+    def layer_font(self, key):
+        if key == 'thai':
+            return self.font()
+        if key != 'sans':
+            raise ValueError('ไม่พบฟอนต์นี้')
+        candidates=[(Path(os.environ.get('WINDIR','C:/Windows'))/'Fonts/arial.ttf','Arial'),
+                    (Path('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'),'DejaVu Sans')]
+        return next(((p,n) for p,n in candidates if p.is_file()),self.font())
 
     def command(self, args, cancelled=lambda: False, cwd=None, timeout=7200, progress=None, env=None):
         if cancelled():
@@ -263,9 +279,9 @@ class EditorPipeline:
             durations = [max(1 / draft.fps, math.ceil(clip_duration(s, i['duration']) * draft.fps - .001) / draft.fps)
                          for s, i in zip(draft.shots, infos)]
             total = sum(durations)
-            if total > 14400:
+            if total + (draft.end_card.duration if draft.end_card else 0) > 14400:
                 raise ValueError('ความยาวรวมต้องไม่เกิน 4 ชั่วโมง')
-            width, height = output_size(infos[0], draft.aspect_ratio)
+            width, height = output_size(infos[0], draft.aspect_ratio, draft.output_resolution)
             if min(width, height) < 2 or max(width, height) > 4096 or width * height > 8500000:
                 raise ValueError('ความละเอียด Shot แรกเกินขีดจำกัด 4096px / 8.5 MP')
             if job['kind'] == 'transcribe':
@@ -309,6 +325,9 @@ class EditorPipeline:
                     '-crf', '20', '-threads', '2', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', f'{count}.mkv')
                 count += 1
             (work / 'clips.txt').write_text(''.join(f"file '{i}.mkv'\n" for i in range(count)), encoding='utf-8')
+            from app.services.editor_layers import composite
+            final_duration = total + (draft.end_card.duration if draft.end_card else 0)
+            base_inputs, layer_audio = composite(self, draft, work, width, height, final_duration, run, cancelled)
             audio_filter = ('loudnorm=I=-16:TP=-1.5:LRA=11,' if draft.normalize_audio else '') + f'volume={draft.master_volume},alimiter=limit=0.95:level=false:latency=true'
             filters = []
             subtitles = draft.subtitle_key == timeline_key(draft)
@@ -330,7 +349,7 @@ class EditorPipeline:
                 filters = ['-c:v', 'copy']
             music_inputs, mix = [], []
             final_duration = total + (draft.end_card.duration if draft.end_card else 0)
-            for track in draft.music:
+            for track in [*draft.music, *layer_audio]:
                 if track.start >= final_duration:
                     continue
                 path = self.audio_source(track.path)
@@ -357,7 +376,7 @@ class EditorPipeline:
             if mix:
                 graph = ';'.join(mix) + ';[0:a]' + ''.join(f'[m{i}]' for i in range(1,len(mix)+1)) + f'amix=inputs={len(mix)+1}:duration=first:normalize=0,{audio_filter}[mixed]'
                 audio_args = ['-filter_complex', graph, '-map', '0:v:0', '-map', '[mixed]']
-            run('-f', 'concat', '-safe', '1', '-i', 'clips.txt', *music_inputs, *filters, *audio_args, '-t', str(final_duration),
+            run(*base_inputs, *music_inputs, *filters, *audio_args, '-t', str(final_duration),
                 '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', 'final.mp4')
             stage('finalizing')
             info = self.probe(work / 'final.mp4', cancelled)

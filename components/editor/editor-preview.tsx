@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Film, Maximize2, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
+import { Film, Maximize2, Pause, Play, SkipBack, SkipForward, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { getMediaUrl } from '@/lib/backend'
 import { editorAudioUrl, editorCardUrl, type EditorInput, type EditorShot } from '@/lib/editor'
@@ -9,6 +9,9 @@ import { clipStart, clipEnd, clipSpeed, fadeLevel, fullCrop, formatTime } from '
 import { needsPlaybackSeek, playbackPosition, playbackPadding, type PlaybackStamp } from '@/lib/editor-playback'
 import { colorMatrix, isNeutralColor } from '@/lib/editor-color'
 import styles from './editor-workspace.module.css'
+import { EditorLayerPreview } from './editor-layer-preview'
+import type { EditorLayer } from '@/lib/editor'
+import { stepFrame } from '@/lib/editor-finishing'
 
 export interface TimelineClip { shot: EditorShot; start: number; duration: number; sourceDuration: number }
 
@@ -34,7 +37,7 @@ function MusicPreview({ track, time, playing, master, duration, total, onDuratio
     const active = elapsed >= 0 && elapsed < outputLength && length > 0
     const local = track.loop ? ((Math.max(0, elapsed) % length) * speed + start) : Math.max(0, elapsed) * speed + start
     const fade = fadeLevel(track,elapsed,outputLength)
-    audio.volume = Math.min(1, Math.max(0, track.volume * master * fade))
+    audio.volume = track.muted?0:Math.min(1, Math.max(0, track.volume * master * fade))
     if (audio.playbackRate !== speed) audio.playbackRate = speed
     if (active && (previousCycle.current !== cycle || explicitSeek || Math.abs(audio.currentTime - local)/speed > (playing ? .3 : .001))) audio.currentTime = local
     previousCycle.current = cycle
@@ -45,13 +48,16 @@ function MusicPreview({ track, time, playing, master, duration, total, onDuratio
   return <audio ref={ref} src={editorAudioUrl(track.path)} preload="metadata" onLoadedMetadata={e => onDuration(track.path, e.currentTarget.duration)} />
 }
 
-export function EditorPreview({ input, clips, time, total, playing, onPlaying, onSeek, onProgress, seekRevision, onMetadata, durations, cropEditing, onCrop }: {
+export function EditorPreview({ input, clips, time, total, playing, onPlaying, onSeek, onProgress, seekRevision, onMetadata, durations, cropEditing, onCrop, selectedLayerId, onSelectLayer, onLayer, layerFonts, onGestureStart, onGestureEnd }: {
   input: EditorInput; clips: TimelineClip[]; time: number; total: number; playing: boolean
   onPlaying: (value: boolean) => void; onSeek: (time: number) => void
   onProgress: (time: number) => void; seekRevision: number
   onMetadata: (path: string, duration: number, width?: number, height?: number) => void
   durations: Record<string, { duration: number; width?: number; height?: number }>
+  onGestureStart:()=>void;onGestureEnd:(cancel?:boolean)=>void
   cropEditing: boolean; onCrop: (crop: typeof fullCrop) => void
+  selectedLayerId?: string; onSelectLayer: (id:string)=>void; onLayer:(layer:EditorLayer)=>void
+  layerFonts?: import('@/lib/editor').EditorCapabilities['layer_fonts']
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const colorId = `editor-color-${useId().replace(/:/g,'')}`
@@ -143,7 +149,7 @@ export function EditorPreview({ input, clips, time, total, playing, onPlaying, o
       synchronization.current = {element,stamp:nextStamp}
     }
     if(element.playbackRate !== clipSpeed(shot)) element.playbackRate = clipSpeed(shot)
-    element.volume = Math.min(1, Math.max(0, shot.volume * input.master_volume * fade))
+    element.volume = shot.muted?0:Math.min(1, Math.max(0, shot.volume * input.master_volume * fade))
     if (playing && !cropEditing && clipStart(shot)+local*clipSpeed(shot)<end && padding.current?.key!==`${clipIdentity}:${seekRevision}`) {
       if (element.paused) void element.play().catch(error => { if (error.name !== 'AbortError') onPlaying(false) })
     }
@@ -168,19 +174,22 @@ export function EditorPreview({ input, clips, time, total, playing, onPlaying, o
             onError={() => { setMediaError(true); onPlaying(false) }} />
           {cropEditing ? <div className={styles.cropOverlay} role="button" tabIndex={0} aria-label="ลากกรอบครอป หรือใช้แถบปรับใน Inspector"
             style={{ left: `${crop.x*100}%`, top: `${crop.y*100}%`, width: `${crop.width*100}%`, height: `${crop.height*100}%` }}
-            onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); cropDrag.current = { x: e.clientX, y: e.clientY, crop } }}
+            onPointerDown={e => { onGestureStart();e.currentTarget.setPointerCapture(e.pointerId); cropDrag.current = { x: e.clientX, y: e.clientY, crop } }}
             onPointerMove={e => { const drag = cropDrag.current; if (!drag) return; const rect = e.currentTarget.parentElement!.getBoundingClientRect(); onCrop({ ...drag.crop, x: Math.max(0,Math.min(1-drag.crop.width,drag.crop.x+(e.clientX-drag.x)/rect.width)), y: Math.max(0,Math.min(1-drag.crop.height,drag.crop.y+(e.clientY-drag.y)/rect.height)) }) }}
-            onPointerUp={() => { cropDrag.current = null }} onPointerCancel={() => { cropDrag.current = null }}><span>ลากเพื่อจัดกรอบ</span></div> : null}
+            onPointerUp={() => { cropDrag.current = null;onGestureEnd() }} onPointerCancel={() => { cropDrag.current = null;onGestureEnd(true) }} onLostPointerCapture={()=>{if(cropDrag.current){cropDrag.current=null;onGestureEnd()}}}><span>ลากเพื่อจัดกรอบ</span></div> : null}
         </div> : null}
+        {!cropEditing?<EditorLayerPreview onGestureStart={onGestureStart} onGestureEnd={onGestureEnd} layers={input.layers??[]} time={time} total={total} playing={playing&&(!buffering||isCard)} seekRevision={seekRevision} width={frameWidth} height={frameHeight} master={input.master_volume} durations={durations} selectedId={selectedLayerId} onSelect={onSelectLayer} onChange={onLayer} onMetadata={onMetadata} fonts={layerFonts}/>:null}
       </div>}
       {mediaError ? <p role="alert" className={styles.previewError}>เปิดคลิปไม่ได้ กรุณาตรวจสอบไฟล์ต้นฉบับและการเชื่อมต่อ Backend</p> : null}
       {!cropEditing && input.burn_subtitles ? <p className={styles.subtitleOverlay}>{input.subtitles.find(s => s.start <= time && time < s.end)?.text}</p> : null}
     </div>
     <div className={styles.transport}>
       <Button variant="ghost" size="icon" aria-label="คลิปก่อนหน้า" disabled={!clips.length} onClick={() => onSeek(clips[Math.max(0,activeIndex-1)]?.start || 0)}><SkipBack /></Button>
+      <Button variant="ghost" size="icon-sm" aria-label="ย้อนหนึ่งเฟรม" disabled={!clips.length||time<=0} onClick={()=>{onPlaying(false);onSeek(stepFrame(time,-1,input.fps??30,total))}}><ChevronLeft/></Button>
       <Button size="icon-lg" aria-label={playing ? 'หยุดเล่น' : 'เล่นพรีวิว'} disabled={!clips.length} onClick={() => { if (time >= total) onSeek(0); onPlaying(!playing) }}>{playing ? <Pause /> : <Play />}</Button>
       <Button variant="ghost" size="icon" aria-label="คลิปถัดไป" disabled={!clips.length} onClick={() => onSeek(clips[Math.min(clips.length-1,activeIndex+1)]?.start || 0)}><SkipForward /></Button>
-      <span className={styles.time}><b>{formatTime(time)}</b> / {formatTime(total)}</span>
+      <Button variant="ghost" size="icon-sm" aria-label="เดินหน้าหนึ่งเฟรม" disabled={!clips.length||time>=total} onClick={()=>{onPlaying(false);onSeek(stepFrame(time,1,input.fps??30,total))}}><ChevronRight/></Button>
+      <span className={styles.time}><b>{formatTime(time)}</b> / {formatTime(total)} <small aria-label="เฟรมปัจจุบัน">{Math.round(time*(input.fps??30))}f · {input.fps??30}fps</small></span>
       <span className={styles.previewHint}>{playing&&buffering&&!isCard?'กำลังโหลดคลิป…':'Space เล่น · S แบ่งคลิป · Del ลบ'}</span>
       <Button variant="ghost" size="icon" aria-label="พรีวิวเต็มจอ" onClick={() => { if (stage.current?.requestFullscreen) void stage.current.requestFullscreen().catch(() => {}) }}><Maximize2 /></Button>
     </div>

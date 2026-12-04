@@ -22,18 +22,25 @@ def shot_context(plan,shot):
     scene=next((sc for c in plan['chapters'] for sc in c['scenes'] if any(s['id']==shot['id'] for s in sc['shots'])),{})
     return {key:scene.get(key,'') for key in ('location','time_of_day','continuity_in','continuity_out')}
 
-def fingerprint(plan, shot):
-    content={k:v for k,v in shot.items() if k not in {'approved','review_token','job_id','produced_fingerprint','id'}}
+def shot_references(plan, shot):
+    for chapter in plan['chapters']:
+        for scene in chapter['scenes']:
+            if any(s['id'] == shot['id'] for s in scene['shots']):
+                return list(scene.get('reference_names') or chapter.get('reference_names') or [])
+    return []
+
+def fingerprint(plan, shot,include_references=True):
+    from app.services.story_takes import METADATA
+    content={k:v for k,v in shot.items() if k not in METADATA}
     content.update({k:plan[k] for k in ('style','project_id','characters','resolution','aspect_ratio','bible')})
     content['scene']=shot_context(plan,shot)
+    if include_references: content['reference_names']=shot_references(plan,shot)
     return hashlib.sha256(json.dumps(content,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 def compose_prompt(plan,shot):
     visual={'style':plan['style'],'visual_prompt':shot['prompt'],'action':shot['action'],'camera':shot['camera'],
             'setting':shot_context(plan,shot),'continuity_in':shot['continuity_in'],'continuity_out':shot['continuity_out']}
-    lines=[f"{d['speaker']} says in Thai: {json.dumps(d['text'],ensure_ascii=False)}" for d in shot['dialogue'] if d['text'].strip()]
-    speech='Speak only the exact dialogue lines below, once. No extra speech or narration.\n'+'\n'.join(lines) if lines else 'No spoken dialogue or narration. Ambient sound only.'
-    return 'Visual production notes only; never speak or display these notes as text:\n'+json.dumps(visual,ensure_ascii=False)+'\n\nDIALOGUE:\n'+speech
+    return 'Visual production notes only; never speak or display these notes as text:\n'+json.dumps(visual,ensure_ascii=False)
 
 class StoryError(ValueError):
     def __init__(self,message,status=400): super().__init__(message); self.status=status
@@ -65,7 +72,40 @@ class StoryService:
             except (OSError,ValueError): continue
         return sorted(records,key=lambda x:x.get('created_at',''),reverse=True)
     def get_plan(self,id):
-        with self._lock: return self._read('plans',id)
+        from app.services.story_takes import reconcile
+        with self._lock:
+            p=self._read('plans',id)
+            changed=False
+            for shot in shots(p):
+                # Older releases hashed no reference_names field. Translate only
+                # a verified unchanged legacy shot with no effective references.
+                if (not shot.get('takes') and shot.get('job_id') and not shot_references(p,shot)
+                        and shot.get('produced_fingerprint')==fingerprint(p,shot,False)):
+                    shot['produced_fingerprint']=fingerprint(p,shot)
+                    changed=True
+                changed=reconcile(shot,self._lookup_take_job,p.get('created_at',now())) or changed
+            # Queue observations do not change editable content. Save merges these
+            # server-owned fields so a user's in-progress edits remain safe.
+            if changed: self._write('plans',p)
+            for shot in shots(p):
+                fp=fingerprint(p,shot)
+                for take in shot['takes']: take['is_current']=take.get('fingerprint')==fp
+            return p
+    def _lookup_take_job(self,job_id):
+        result_id=hashlib.sha256(job_id.encode()).hexdigest()[:32]
+        try: return {**self._read('results',result_id),'id':job_id}
+        except StoryError: return self.job_lookup(job_id) if self.job_lookup else None
+
+    def capture_result(self,job):
+        """Called outside the GPU queue lock; persists results without a browser."""
+        with self._lock:
+            plans=[p for p in self._list('plans') if any(s.get('job_id')==job['id'] or
+                    any(t['job_id']==job['id'] for t in s.get('takes',[])) for s in shots(p))]
+            if not plans: return
+            value={key:job.get(key) for key in ('status','seed','video_path','thumbnail_path','message')}
+            value['id']=hashlib.sha256(job['id'].encode()).hexdigest()[:32]
+            self._write('results',value)
+            for p in plans: self.get_plan(p['id'])
     def list_plans(self):
         with self._lock: return [{k:p[k] for k in ('id','title','premise','target_minutes','revision','created_at','updated_at')} for p in self._list('plans')]
     def get_job(self,id):
@@ -101,12 +141,14 @@ class StoryService:
                 prev=oldshots.get(s['id']); changed=not prev or fingerprint(p,s)!=fingerprint(old,prev)
                 s['job_id']=prev['job_id'] if prev else None
                 s['produced_fingerprint']=prev['produced_fingerprint'] if prev else None
+                s['takes']=prev.get('takes',[]) if prev else []
+                s['selected_take_id']=prev.get('selected_take_id') if prev else None
                 explicit_review=s['approved'] and s['review_token'] and (not prev or s['review_token']!=prev['review_token'])
                 if changed and not explicit_review: s.update(approved=False,review_token=None)
                 elif s['approved']: s['review_token']=s['review_token'] or uuid.uuid4().hex
                 else: s['review_token']=None
             p.update(id=id or uuid.uuid4().hex,revision=(old['revision'] if old else 0)+1,created_at=old['created_at'] if old else now(),updated_at=now())
-            self._write('plans',p); return p
+            self._write('plans',p); return self.get_plan(p['id'])
     def enqueue(self,id,payload):
         req=WriteRequest.model_validate(payload).model_dump()
         with self._lock:
@@ -175,7 +217,7 @@ class StoryService:
                     for key in ('title','synopsis','bible'):
                         if not isinstance(data.get(key),str): raise StoryError('Outline missing '+key)
                         p[key]=data[key]
-                    p['chapters']=[Chapter(title=x.get('title',''),summary=x.get('summary',''),duration_seconds=duration).model_dump() for x,duration in zip(data['chapters'],budgets(p['target_minutes']*60,count))]
+                    p['chapters']=[Chapter(title=x.get('title',''),summary=x.get('summary',''),duration_seconds=duration).model_dump() for x,duration in zip(data['chapters'],budgets(max(1,round(p['target_minutes']*60)),count))]
                     self._persist_progress(p,j,'outline')
                 for c in p['chapters']:
                     if kind=='chapter' and c['id']!=j['chapter_id']: continue
@@ -218,7 +260,9 @@ class StoryService:
     def stop(self):
         self._stop.set(); self._wake.set()
         if self._worker: self._worker.join(timeout=2)
-    def produce(self,id,shot_id,revision):
+    def produce(self,id,shot_id,revision,seed_mode='new'):
+        from app.services.story_takes import make_take
+        import secrets
         with self._lock:
             p=self.get_plan(id); self._revision(p,revision)
             if self._active(id) or id in self._producing: raise StoryError('เรื่องนี้มีงานกำลังทำอยู่ กรุณารอหรือหยุดงานก่อน',409)
@@ -232,17 +276,77 @@ class StoryService:
                 if existing and (str(existing.get('status','')).upper() in ('QUEUED','PENDING','RUNNING','PROCESSING','UPLOADING')): return {'plan':p,'job':existing}
             if self.producer is None: raise StoryError('ระบบผลิตวิดีโอยังไม่พร้อม',503)
             if not shot['prompt'].strip(): raise StoryError('กรุณาใส่ Prompt ก่อนผลิตช็อต')
-            token=shot['review_token']; self._producing.add(id)
-            payload=dict(project_id=p['project_id'],characters=shot['characters'],prompt=compose_prompt(p,shot),negative_prompt=shot['negative_prompt'],type='REF2VA_LOW' if shot['characters'] else 'T2V_LOW',resolution=p['resolution'],aspect_ratio=p['aspect_ratio'],duration_seconds=shot['duration_seconds'])
+            token=shot['review_token']
+            references=shot_references(p,shot)
+            payload=dict(project_id=p['project_id'],characters=shot['characters'],prompt=compose_prompt(p,shot),negative_prompt=shot['negative_prompt'],type='REF2VA_LOW' if shot['characters'] or references else 'T2V_LOW',reference_names=references,resolution=p['resolution'],aspect_ratio=p['aspect_ratio'],duration_seconds=shot['duration_seconds'])
+            payload['dialogue']=[dict(line) for line in shot['dialogue']]
+            if seed_mode not in ('new','same'): raise StoryError('โหมด Seed ไม่ถูกต้อง')
+            selected=next((t for t in shot.get('takes',[]) if t['job_id']==shot.get('selected_take_id')),None)
+            if seed_mode=='same':
+                if not selected or selected.get('seed') is None or selected['seed']<0:
+                    self._producing.discard(id)
+                    raise StoryError('ยังไม่มี Seed ของเทกหลักให้ใช้ซ้ำ กรุณาเลือกเทกที่สร้างสำเร็จก่อน',409)
+                payload['seed']=selected['seed']
+            # History uses Prisma Int; stay within its signed 32-bit range.
+            else: payload['seed']=secrets.randbelow(2**31)
+            self._producing.add(id)
         try:
             job=self.producer(payload)
             if not isinstance(job,dict) or not job.get('id'): raise StoryError('ระบบวิดีโอไม่คืนรหัสงานที่ถูกต้อง')
             with self._lock:
                 current=self.get_plan(id); target=next((s for s in shots(current) if s['id']==shot_id),None)
                 if target:
+                    target.setdefault('takes',[]).append(make_take(job,fp,payload,now()))
                     target.update(job_id=job['id'],produced_fingerprint=fp)
                     if target['review_token']!=token: target.update(approved=False,review_token=None)
                     current.update(revision=current['revision']+1,updated_at=now()); self._write('plans',current)
                 return {'plan':current,'job':job}
         finally:
             with self._lock: self._producing.discard(id)
+
+    def _take(self,id,shot_id,revision,job_id):
+        p=self.get_plan(id); self._revision(p,revision)
+        if self._active(id): raise StoryError('AI กำลังเขียน กรุณารอให้เสร็จก่อนตรวจหรือเลือกเทก',409)
+        shot=next((s for s in shots(p) if s['id']==shot_id),None)
+        if not shot: raise StoryError('ไม่พบช็อตนี้',404)
+        take=next((t for t in shot.get('takes',[]) if t['job_id']==job_id),None)
+        if not take: raise StoryError('ไม่พบเทกในช็อตนี้',404)
+        return p,shot,take
+
+    def _save_take_change(self,p):
+        p.update(revision=p['revision']+1,updated_at=now())
+        self._write('plans',p)
+        return self.get_plan(p['id'])
+
+    def select_take(self,id,shot_id,revision,job_id):
+        with self._lock:
+            p,shot,take=self._take(id,shot_id,revision,job_id)
+            if take['status']!='DONE' or not take.get('video_path'):
+                raise StoryError('เลือกเทกหลักได้เฉพาะวิดีโอที่สร้างสำเร็จแล้ว',409)
+            shot['selected_take_id']=job_id
+            return self._save_take_change(p)
+
+    def review_take(self,id,shot_id,revision,job_id,status,note):
+        with self._lock:
+            p,shot,take=self._take(id,shot_id,revision,job_id)
+            if status not in ('pending','passed','changes_requested') or not isinstance(note,str) or len(note)>4000:
+                raise StoryError('สถานะตรวจหรือโน้ตไม่ถูกต้อง')
+            if take['status']!='DONE' or not take.get('video_path'):
+                raise StoryError('กรุณารอวิดีโอสร้างสำเร็จก่อนตรวจคลิป',409)
+            if status=='passed' and take.get('fingerprint')!=fingerprint(p,shot):
+                raise StoryError('เทกนี้มาจากบทเดิม กรุณาผลิตตามบทล่าสุดก่อนให้ผ่าน',409)
+            take.update(review_status=status,review_note=note)
+            return self._save_take_change(p)
+
+    def editor_input(self,id,revision):
+        with self._lock:
+            p=self.get_plan(id); self._revision(p,revision)
+            selected=[]
+            for shot in shots(p):
+                take=next((t for t in shot.get('takes',[]) if t['job_id']==shot.get('selected_take_id')),None)
+                if (take and take['status']=='DONE' and take.get('video_path')
+                        and take['review_status']=='passed' and take.get('fingerprint')==fingerprint(p,shot)):
+                    selected.append(dict(path=take['video_path'],label=shot['title'] or 'ช็อต',volume=1))
+            if not selected: raise StoryError('ยังไม่มีเทกหลักที่ผ่านตรวจและตรงกับบทปัจจุบัน',409)
+            if len(selected)>100: raise StoryError('Editor รองรับไม่เกิน 100 ช็อตต่อร่าง กรุณาแยกเรื่องเป็นตอนก่อน',400)
+            return dict(title=p['title'] or 'Story',project_id=p['project_id'],shots=selected)

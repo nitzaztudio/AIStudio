@@ -1,15 +1,27 @@
 import { BACKEND_URL } from '@/lib/backend'
+export const EDITOR_TOOLS_VERSION = 6
 
 export interface EditorCrop { x: number; y: number; width: number; height: number }
 export interface EditorColorGrade { brightness: number; contrast: number; saturation: number; temperature: number }
 export interface EditorShot {
   path: string; label: string; volume: number
+  muted?: boolean
   trim_start?: number; trim_end?: number | null; speed?: number; fade_in?: number; fade_out?: number
   crop?: EditorCrop
   color?: EditorColorGrade
 }
 export interface EditorMusic extends Omit<EditorShot, 'crop'|'color'> { start: number; loop: boolean }
 export interface EditorSubtitle { start: number; end: number; text: string }
+export interface EditorSubtitleBackup { subtitles: EditorSubtitle[]; duration: number; key: string | null }
+export interface EditorLayerBase {
+  id: string; label: string; start: number; end: number; enabled: boolean; opacity: number; x: number; y: number
+}
+export interface EditorVideoLayer extends EditorLayerBase, EditorShot { kind: 'video'; width: number; height: number }
+export interface EditorTextLayer extends EditorLayerBase {
+  kind: 'text'; text: string; font: 'thai'|'sans'; font_size: number; color: string
+  outline_color: string; outline_width: number; background: string; background_opacity: number; bold: boolean
+}
+export type EditorLayer = EditorVideoLayer | EditorTextLayer
 export interface EditorInput {
   revision?: number
   title: string
@@ -21,11 +33,14 @@ export interface EditorInput {
   subtitles: EditorSubtitle[]
   subtitle_key: string | null
   subtitle_duration: number | null
+  subtitle_backup?: EditorSubtitleBackup | null
   burn_subtitles: boolean
   end_card: { image: string; duration: number } | null
   music?: EditorMusic[]
+  layers?: EditorLayer[]
   aspect_ratio?: 'original' | '16:9' | '9:16' | '1:1'
   fps?: 24 | 25 | 30 | 60
+  output_resolution?: 'original' | '720p' | '1080p'
 }
 export interface EditorDraft extends EditorInput { id: string; revision: number; created_at: string; updated_at: string }
 export interface EditorJob {
@@ -55,6 +70,7 @@ export interface EditorJob {
 }
 export interface EditorCapabilities {
   tools_version?: number
+  layers_ready?: boolean; layer_fonts?: {key: 'thai'|'sans'; family: string; line_height: number}[]
   render_ready: boolean; transcribe_ready: boolean; burn_ready: boolean
   model: string; model_cached: boolean; font_family: string; issues: string[]; max_shots: number
 }
@@ -63,19 +79,22 @@ export interface EditorLibraryShot {
   thumbnailPath: string | null; projectId: string | null; duration: number | null
 }
 export interface EditorProject { id: string; name: string }
+export interface EditorImportedMedia {path:string;label:string;duration:number;width:number;height:number;thumbnail_path:string;has_audio:boolean}
+export interface EditorWaveform {duration:number;peaks:number[];has_audio:boolean}
+export interface EditorPreflight {ok:boolean;errors:string[];warnings:string[]}
 
 export const emptyEditor = (): EditorInput => ({
   title: 'EP 1', project_id: null, shots: [], master_volume: 1, normalize_audio: true,
   language: 'th', subtitles: [], subtitle_key: null, subtitle_duration: null,
   burn_subtitles: false, end_card: null,
-  music: [], aspect_ratio: 'original', fps: 30,
+  music: [], layers: [], aspect_ratio: 'original', fps: 30,
 })
 
 async function request<T>(path: string, init?: RequestInit, timeout = 45000): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
-    const response = await fetch(`${BACKEND_URL}/api/editor${path}`, { ...init, cache: 'no-store', signal: controller.signal })
+    const response = await fetch(`${BACKEND_URL}/api/editor${path}`, { ...init, cache: 'no-store', signal: init?.signal ? AbortSignal.any([controller.signal,init.signal]) : controller.signal })
     if (!response.ok) {
       const body = await response.json().catch(() => null)
       const detail = body?.detail
@@ -96,6 +115,11 @@ const json = (method: string, body?: unknown): RequestInit => ({
 })
 export const editorStatus = () => request<EditorCapabilities>('/status')
 export const editorDrafts = () => request<EditorDraft[]>('/drafts')
+export const editorImportedMedia = () => request<EditorImportedMedia[]>('/media')
+export const importedMediaShot = (media:EditorImportedMedia):EditorLibraryShot => ({id:`import-${media.path}`,prompt:media.label,status:'DONE',videoPath:media.path,thumbnailPath:media.thumbnail_path,projectId:null,duration:media.duration})
+export async function importEditorMedia(file:File,imageSeconds=5){const form=new FormData();form.append('file',file);form.append('image_seconds',String(imageSeconds));return request<EditorImportedMedia>('/media',{method:'POST',body:form},720000)}
+export const editorWaveform = (path:string,signal?:AbortSignal)=>request<EditorWaveform>(`/waveform?path=${encodeURIComponent(path)}`,{signal},240000)
+export const editorPreflight = (draft:EditorInput)=>request<EditorPreflight>('/preflight',json('POST',draft),180000)
 export const editorDraft = (id: string) => request<EditorDraft>(`/drafts/${id}`)
 export const saveEditorDraft = (input: EditorInput, id?: string) =>
   request<EditorDraft>(id ? `/drafts/${id}` : '/drafts', json(id ? 'PUT' : 'POST', input))

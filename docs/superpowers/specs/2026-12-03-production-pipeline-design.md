@@ -1,0 +1,11 @@
+# Production pipeline integration
+
+The owner requested implementation of the discussed local ComfyUI workflow: SheetSage2 transcription, Claude-authored lyrics/story, YuE2 music, Qwen-Image storyboard/cast, H3 video, paired-frame review and existing Editor finishing.
+
+Use the existing Next.js/FastAPI app. Add a Production Pipeline route and durable backend workflow registry/job records. Import actual ComfyUI **API format** graphs rather than guessing model filenames or third-party node contracts. Stage labels describe intended use, not verified model identity. Keep original graph values editable; validate graph shape, connections, installed node types and dropdown choices before each submission. Missing workflows and offline ComfyUI must remain explicit errors. Submit only on user action and deduplicate repeated requests with a request ID. Persist prompt IDs, including uncertain submissions; never retry those automatically after a restart.
+
+Download completed image/audio/video/score outputs into outputs/production and serve only recorded files. Preserve execution failures and permit retrying output collection without resubmission. Link Story import and Editor; provide explicit transfer of suitable image/video outputs into the existing editor library. Audio is downloadable for the Editor's existing music upload. Export a pair of first/last frames and review instructions for Claude; this does not itself invoke Claude or claim analysis was performed.
+
+Approaches: hardcode third-party graphs (fragile and unavailable), build a separate app (duplicates existing storage/editor), or register real API graphs in the existing backend (selected implementation choice). No model download, account connection, GPU job or external AI call is needed to implement/test this integration. Existing uncommitted work is retained in place; no commits or branch changes are part of this request.
+
+Full unattended orchestration and automatic score-to-music wiring require actual graphs and representative outputs. Initial integration lets the owner run each stage and carry its real outputs forward; it must not present absent adapters as ready. Paired review means first/last per clip, the previously proposed default. All tests use temporary stores and fake ComfyUI responses; real generation remains unverified until models/workflows are supplied.

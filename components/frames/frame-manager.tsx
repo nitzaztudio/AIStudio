@@ -104,7 +104,7 @@ function formatWhen(iso: string): string {
 export function FrameManager() {
   const router = useRouter()
   const [frames, setFrames] = React.useState<FrameItem[]>([])
-  const [promptMap, setPromptMap] = React.useState<Record<string, string>>({})
+  const [promptMap] = React.useState<Record<string, string>>({})
   const [chainingPath, setChainingPath] = React.useState<string | null>(null)
   const [totalMb, setTotalMb] = React.useState(0)
   const [loading, setLoading] = React.useState(true)
@@ -137,19 +137,18 @@ export function FrameManager() {
   // Load
   // ========================================
 
-  const load = React.useCallback(async (spin = false) => {
-    if (spin) setRefreshing(true)
-    try {
+  const load = React.useCallback(() => {
+    return Promise.resolve().then(async () => {
       const data = await fetchFrames()
       setFrames(data.frames)
       setTotalMb(data.total_size_mb)
       setError(null)
-    } catch (err) {
+    }).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : 'โหลดรายการเฟรมไม่สำเร็จ')
-    } finally {
+    }).finally(() => {
       setLoading(false)
       setRefreshing(false)
-    }
+    })
   }, [])
 
   React.useEffect(() => {
@@ -439,7 +438,7 @@ export function FrameManager() {
               {selectionMode ? 'ยกเลิกโหมดลบ' : 'เลือกเพื่อลบ'}
             </Button>
 
-            <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={refreshing}>
+            <Button variant="outline" size="sm" onClick={() => { setRefreshing(true); void load() }} disabled={refreshing}>
               {refreshing ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : (

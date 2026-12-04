@@ -21,6 +21,7 @@ import {
   Film,
   BookOpen,
   Scissors,
+  Workflow,
   Image as ImageIcon,
   Images,
   LayoutDashboard,
@@ -31,6 +32,7 @@ import {
 import { cn } from '@/lib/utils'
 
 const NAV_ITEMS = [
+  { href: '/production', label: 'Production Pipeline', icon: Workflow },
   { href: '/editor', label: 'Auto Video Editor', icon: Scissors },
   { href: '/', label: 'แดชบอร์ด', icon: LayoutDashboard },
   { href: '/studio', label: 'สร้างคลิปสั้น', icon: Clapperboard },

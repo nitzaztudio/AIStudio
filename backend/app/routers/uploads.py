@@ -14,14 +14,40 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 
 from app.core import config
 from app.services import comfyui_client
+from app.services.story_models import reference_image_name
 
 router = APIRouter()
 
 MAX_FILES_PER_REQUEST = 10
 UPLOAD_CHUNK_SIZE = 1024 * 1024
+
+
+@router.get('/reference-image', summary='Preview a ComfyUI input reference image')
+def reference_image(name: str):
+    try:
+        name = reference_image_name(name)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    headers = {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=300'}
+    if config.COMFYUI_IS_REMOTE:
+        try:
+            data, content_type = comfyui_client.get_input_image(name)
+        except comfyui_client.ComfyUIError as exc:
+            raise HTTPException(502, detail='ไม่สามารถโหลดภาพจาก ComfyUI ได้') from exc
+        if content_type.split(';')[0].lower() not in ('image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/x-ms-bmp'):
+            raise HTTPException(502, detail='ComfyUI ไม่ได้ส่งไฟล์ภาพกลับมา')
+        return Response(data, media_type=content_type, headers=headers)
+    root = _ensure_input_dir().resolve()
+    target = (root / name).resolve()
+    if not target.is_relative_to(root):
+        raise HTTPException(400, detail='เส้นทางภาพอ้างอิงไม่ถูกต้อง')
+    if not target.is_file():
+        raise HTTPException(404, detail='ไม่พบภาพอ้างอิง กรุณาอัปโหลดใหม่')
+    return FileResponse(target, headers=headers)
 
 
 def _ensure_input_dir() -> Path:

@@ -11,5 +11,6 @@ export function mergeEditorTranscription(local: EditorInput, saved: EditorDraft 
     timelineSignature(local.shots) === timelineSignature(latest.shots)
   return { ...local, revision: latest.revision, ...(sameTimeline ? {
     subtitles: latest.subtitles, subtitle_key: latest.subtitle_key, subtitle_duration: latest.subtitle_duration,
+    subtitle_backup: latest.subtitle_backup,
   } : {}) }
 }

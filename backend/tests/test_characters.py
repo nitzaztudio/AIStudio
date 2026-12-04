@@ -91,9 +91,19 @@ class CharacterTests(unittest.TestCase):
     def test_limits_are_checked_before_upload(self):
         character=self.create()
         with patch('app.services.character_service.comfy.upload_image_bytes') as upload:
-            with self.assertRaises(CharacterError):
-                self.store.prepare('project-1',[{'id':character['id']}],'scene','REF2VA',['manual']*9,[])
+            for mode in ('REF2VA', 'REF2VA_LOW'):
+                with self.subTest(mode=mode), self.assertRaises(CharacterError):
+                    self.store.prepare('project-1',[{'id':character['id']}],'scene',mode,['manual']*9,[])
             upload.assert_not_called()
+
+    def test_scene_images_and_character_images_share_nine_slots(self):
+        character=self.create()
+        manual=[f'scene-{i}.png' for i in range(8)]
+        with patch('app.services.character_service.comfy.upload_image_bytes', return_value={'name':'cast.png'}):
+            prepared=self.store.prepare('project-1',[{'id':character['id']}],
+                                        'scene','REF2VA_LOW',manual,[])
+        self.assertEqual(prepared['reference_names'],manual+['cast.png'])
+        self.assertIn('Picture 9',prepared['prompt'])
 
     def test_fl2va_uses_text_without_uploading_or_frame_changes(self):
         character=self.create()

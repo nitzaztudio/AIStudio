@@ -51,8 +51,8 @@ export function ConnectionSettings() {
   const [saving, setSaving] = React.useState(false)
   const [testResult, setTestResult] = React.useState<TestResult | null>(null)
 
-  const load = React.useCallback(async () => {
-    try {
+  const load = React.useCallback(() => {
+    return Promise.resolve().then(async () => {
       const res = await fetch(`${BACKEND_URL}/api/system/connection`, { cache: 'no-store' })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = (await res.json()) as ConnectionSnapshot
@@ -61,11 +61,11 @@ export function ConnectionSettings() {
       setMode(data.is_remote ? 'remote' : 'local')
       // โหลดเข้าช่องเฉพาะตอนเป็น remote — ไม่เอา URL ของ local มาใส่
       setBaseUrl(data.is_remote ? data.base_url ?? '' : '')
-    } catch (err) {
+    }).catch((err: unknown) => {
       toast.error(err instanceof Error ? err.message : 'โหลดค่าการเชื่อมต่อไม่สำเร็จ')
-    } finally {
+    }).finally(() => {
       setLoading(false)
-    }
+    })
   }, [])
 
   React.useEffect(() => {

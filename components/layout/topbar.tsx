@@ -21,6 +21,7 @@ import { checkBackendHealth } from '@/lib/backend'
 import { cn } from '@/lib/utils'
 
 const PAGE_TITLES: Record<string, string> = {
+  '/production': 'Production Pipeline',
   '/editor': 'Auto Video Editor',
   '/': 'แดชบอร์ด',
   '/studio': 'สร้างคลิปสั้น',

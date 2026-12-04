@@ -22,6 +22,7 @@
  */
 
 import * as React from 'react'
+import { GenerationTiming } from '@/components/studio/generation-timing'
 import {
   AlertCircle,
   CheckCircle2,
@@ -66,6 +67,11 @@ interface HistoryItem {
   status: string
   error: string | null
   generationTime: number | null
+  queueTime?: number | null
+  processingTime?: number | null
+  totalTime?: number | null
+  startedAt?: string | null
+  finishedAt?: string | null
   vramUsed: number | null
   createdAt: string
   completedAt: string | null
@@ -180,10 +186,9 @@ export function HistoryView() {
   /**
    * ดึงรายการประวัติจาก API
    */
-  const loadHistory = React.useCallback(async (showSpinner = false) => {
-    if (showSpinner) setRefreshing(true)
+  const loadHistory = React.useCallback(() => {
 
-    try {
+    return Promise.resolve().then(async () => {
       const response = await fetch('/api/history?limit=200', {
         method: 'GET',
         cache: 'no-store',
@@ -196,23 +201,22 @@ export function HistoryView() {
       const data = (await response.json()) as HistoryItem[]
       setItems(data)
       setError(null)
-    } catch (err) {
+    }).catch((err: unknown) => {
       const message =
         err instanceof Error ? err.message : 'ดึงประวัติไม่สำเร็จ'
       setError(message)
-    } finally {
+    }).finally(() => {
       setLoading(false)
       setRefreshing(false)
-    }
+    })
   }, [])
 
   /**
    * ดึงรายชื่อโปรเจคจาก API
    */
-  const loadProjects = React.useCallback(async () => {
-    setProjectsLoading(true)
+  const loadProjects = React.useCallback(() => {
 
-    try {
+    return Promise.resolve().then(async () => {
       const response = await fetch('/api/projects', {
         method: 'GET',
         cache: 'no-store',
@@ -236,14 +240,14 @@ export function HistoryView() {
       setProjectsError(null)
 
       console.debug('[HistoryView] โหลดโปรเจคสำเร็จ:', options.length, 'รายการ')
-    } catch (err) {
+    }).catch((err: unknown) => {
       const message =
         err instanceof Error ? err.message : 'ดึงรายชื่อโปรเจคไม่สำเร็จ'
       setProjectsError(message)
       console.error('[HistoryView] ดึงรายชื่อโปรเจคไม่สำเร็จ:', err)
-    } finally {
+    }).finally(() => {
       setProjectsLoading(false)
-    }
+    })
   }, [])
 
   /**
@@ -272,7 +276,8 @@ export function HistoryView() {
    */
   const handleManualRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([loadHistory(true), loadProjects()])
+    setProjectsLoading(true)
+    await Promise.all([loadHistory(), loadProjects()])
   }
 
   /**
@@ -442,7 +447,7 @@ export function HistoryView() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void loadProjects()}
+              onClick={() => { setProjectsLoading(true); void loadProjects() }}
               disabled={projectsLoading}
               title="รีเฟรชรายชื่อโปรเจค"
             >
@@ -493,7 +498,8 @@ export function HistoryView() {
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => void loadProjects()}
+              onClick={() => { setProjectsLoading(true); void loadProjects() }}
+              disabled={projectsLoading}
               className="shrink-0"
             >
               ลองใหม่
@@ -599,15 +605,13 @@ export function HistoryView() {
                     )}
 
                     <span>
-                      Duration: {formatDuration(item.duration)}
+                      ความยาวคลิป: {formatDuration(item.duration)}
                     </span>
 
-                    <span>
-                      เวลาประมวลผล: {formatDuration(item.generationTime)}
-                    </span>
+                    <GenerationTiming record={item}/>
 
                     <span>
-                      เสร็จเมื่อ: {formatDateTime(item.completedAt)}
+                      จบงานเมื่อ: {formatDateTime(item.finishedAt ?? item.completedAt)}
                     </span>
                   </div>
 

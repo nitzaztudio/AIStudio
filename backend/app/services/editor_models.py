@@ -4,8 +4,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import uuid
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -54,6 +55,7 @@ class Shot(ClipTiming):
     path: str = Field(max_length=500)
     label: str = Field(default='', max_length=300)
     volume: float = Field(default=1, ge=0, le=2)
+    muted: bool = False
     crop: Crop = Field(default_factory=Crop)
     color: ColorGrade = Field(default_factory=ColorGrade)
 
@@ -73,6 +75,7 @@ class Music(ClipTiming):
     label: str = Field(default='', max_length=300)
     start: float = Field(default=0, ge=0, le=14400)
     volume: float = Field(default=.3, ge=0, le=2)
+    muted: bool = False
     loop: bool = False
 
     @field_validator('path')
@@ -102,6 +105,71 @@ class EndCard(EditorModel):
     duration: float = Field(default=5, ge=1, le=30)
 
 
+class LayerBase(EditorModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex, pattern=r'^[a-f0-9]{32}$')
+    label: str = Field(default='', max_length=300)
+    start: float = Field(default=0, ge=0, le=14400)
+    end: float = Field(default=5, gt=0, le=14400)
+    enabled: bool = True
+    opacity: float = Field(default=1, ge=0, le=1)
+    x: float = Field(default=.05, ge=0, le=.99)
+    y: float = Field(default=.05, ge=0, le=.99)
+
+    @model_validator(mode='after')
+    def layer_time(self):
+        if self.end - self.start < .04 - 1e-8:
+            raise ValueError('เลเยอร์ต้องมีเวลาจบหลังเวลาเริ่มอย่างน้อย 0.04 วินาที')
+        return self
+
+
+class VideoLayer(Shot, LayerBase):
+    kind: Literal['video'] = 'video'
+    volume: float = Field(default=0, ge=0, le=2)
+    width: float = Field(default=.35, ge=.05, le=1)
+    height: float = Field(default=.35, ge=.05, le=1)
+
+    @model_validator(mode='after')
+    def layer_bounds(self):
+        if self.x + self.width > 1.000001 or self.y + self.height > 1.000001:
+            raise ValueError('กรอบเลเยอร์วิดีโอต้องอยู่ในภาพ')
+        return self
+
+
+class TextLayer(LayerBase):
+    kind: Literal['text'] = 'text'
+    text: str = Field(default='ข้อความใหม่', max_length=2000)
+    font: Literal['thai', 'sans'] = 'thai'
+    font_size: float = Field(default=.06, ge=.015, le=.3)
+    color: str = Field(default='#ffffff', pattern=r'^#[a-fA-F0-9]{6}$')
+    outline_color: str = Field(default='#000000', pattern=r'^#[a-fA-F0-9]{6}$')
+    outline_width: float = Field(default=.002, ge=0, le=.02)
+    background: str = Field(default='#000000', pattern=r'^#[a-fA-F0-9]{6}$')
+    background_opacity: float = Field(default=0, ge=0, le=1)
+    bold: bool = False
+
+    @field_validator('text')
+    @classmethod
+    def plain_text(cls, value):
+        if any(ord(c) < 32 and c not in '\n\t' for c in value):
+            raise ValueError('ข้อความมีอักขระควบคุมที่ไม่รองรับ')
+        return value
+
+
+class SubtitleBackup(EditorModel):
+    subtitles: list[Subtitle] = Field(default_factory=list, max_length=10000)
+    duration: float = Field(gt=0, le=14400)
+    key: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode='after')
+    def bounds(self):
+        previous=0
+        for cue in self.subtitles:
+            if cue.start < previous or cue.end > self.duration + .05:
+                raise ValueError('เวลาซับสำรองไม่ถูกต้อง')
+            previous=cue.end
+        return self
+
+
 class EditorDraft(EditorModel):
     revision: int | None = Field(default=None, ge=1)
     title: str = Field(default='EP 1', min_length=1, max_length=200)
@@ -113,11 +181,14 @@ class EditorDraft(EditorModel):
     subtitles: list[Subtitle] = Field(default_factory=list, max_length=10000)
     subtitle_key: str | None = Field(default=None, max_length=64)
     subtitle_duration: float | None = Field(default=None, gt=0, le=14400)
+    subtitle_backup: SubtitleBackup | None = None
     burn_subtitles: bool = False
     end_card: EndCard | None = None
     music: list[Music] = Field(default_factory=list, max_length=10)
+    layers: list[Annotated[VideoLayer | TextLayer, Field(discriminator='kind')]] = Field(default_factory=list, max_length=32)
     aspect_ratio: Literal['original', '16:9', '9:16', '1:1'] = 'original'
     fps: Literal[24, 25, 30, 60] = 30
+    output_resolution: Literal['original', '720p', '1080p'] = 'original'
 
     @field_validator('title')
     @classmethod
@@ -128,6 +199,10 @@ class EditorDraft(EditorModel):
 
     @model_validator(mode='after')
     def subtitle_order(self):
+        if sum(layer.kind == 'video' for layer in self.layers) > 8:
+            raise ValueError('เพิ่มเลเยอร์วิดีโอได้สูงสุด 8 เลเยอร์')
+        if len({layer.id for layer in self.layers}) != len(self.layers):
+            raise ValueError('รหัสเลเยอร์ซ้ำกัน')
         previous = 0
         for segment in self.subtitles:
             if segment.start < previous:

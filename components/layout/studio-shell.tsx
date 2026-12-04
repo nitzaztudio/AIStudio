@@ -22,15 +22,14 @@ import { cn } from '@/lib/utils'
 
 export function StudioShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const [mobileOpen, setMobileOpen] = React.useState(false)
+  const [mobilePath, setMobilePath] = React.useState<string | null>(null)
+  const mobileOpen = mobilePath === pathname
 
-  const close = React.useCallback(() => setMobileOpen(false), [])
-  const open = React.useCallback(() => setMobileOpen(true), [])
+  const close = React.useCallback(() => setMobilePath(null), [])
+  const open = React.useCallback(() => setMobilePath(pathname), [pathname])
 
   // ปิด drawer ทุกครั้งที่เปลี่ยนหน้า
-  React.useEffect(() => {
-    setMobileOpen(false)
-  }, [pathname])
+  if (mobilePath !== null && mobilePath !== pathname) setMobilePath(null)
 
   // ปิดด้วย Escape
   React.useEffect(() => {

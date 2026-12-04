@@ -26,11 +26,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { DropZone } from '@/components/ui/drop-zone'
 import {
   enhancePrompt,
-  getMediaUrl,
   PROMPT_TEMPLATES,
   uploadReferenceFiles,
 } from '@/lib/backend'
-import { cn } from '@/lib/utils'
 
 interface SeedImage {
   name: string
@@ -201,9 +199,6 @@ export function PromptEnhanceDialog({
       toast.error('คัดลอกไม่สำเร็จ')
     }
   }
-
-  const selectedVideo = videos.find((v) => v.videoPath === videoPath)
-  const videoThumb = selectedVideo ? getMediaUrl(selectedVideo.videoPath) : null
 
   return (
     <div className="fixed inset-0 z-[960] flex items-center justify-center p-4">

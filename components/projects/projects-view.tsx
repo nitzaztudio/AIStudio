@@ -45,7 +45,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { cn } from '@/lib/utils'
 
 /**
  * โครงสร้างข้อมูลโปรเจคที่ API คืนค่า
@@ -101,10 +100,9 @@ export function ProjectsView() {
    *
    * @param showSpinner แสดง loader ตอน refresh manual หรือไม่
    */
-  const loadProjects = React.useCallback(async (showSpinner = false) => {
-    if (showSpinner) setRefreshing(true)
+  const loadProjects = React.useCallback(() => {
 
-    try {
+    return Promise.resolve().then(async () => {
       const response = await fetch('/api/projects', {
         method: 'GET',
         cache: 'no-store',
@@ -117,14 +115,14 @@ export function ProjectsView() {
       const data = (await response.json()) as ProjectItem[]
       setProjects(data)
       setError(null)
-    } catch (err) {
+    }).catch((err: unknown) => {
       const message =
         err instanceof Error ? err.message : 'ดึงรายการโปรเจคไม่สำเร็จ'
       setError(message)
-    } finally {
+    }).finally(() => {
       setLoading(false)
       setRefreshing(false)
-    }
+    })
   }, [])
 
   /**
@@ -315,7 +313,7 @@ export function ProjectsView() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void loadProjects(true)}
+              onClick={() => { setRefreshing(true); void loadProjects() }}
               disabled={refreshing}
             >
               {refreshing ? (

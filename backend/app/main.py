@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core import config
-from app.routers import characters, editor, generations, llm, media, speech, story, system, uploads, workflows
+from app.routers import characters, editor, generations, llm, media, production, speech, story, system, uploads, workflows
 from app.services.llm_service import llm_service
 from app.services.queue_service import queue_service
 from app.services.speech_service import speech_service
@@ -108,6 +108,7 @@ app.include_router(llm.router, prefix="/api/llm", tags=["llm"])
 app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])
 app.include_router(workflows.router, prefix="/api/workflows", tags=["workflows"])
 app.include_router(media.router, prefix="/api/media", tags=["media"])
+app.include_router(production.router, prefix="/api/production", tags=["production"])
 
 
 @app.get("/", summary="หน้ารากของ backend")

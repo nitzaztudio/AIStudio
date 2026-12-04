@@ -1,5 +1,5 @@
 """Auto Video Editor endpoints. Run one Uvicorn process for the durable queue."""
-from fastapi import APIRouter, File, HTTPException, UploadFile, Query
+from fastapi import APIRouter, File, HTTPException, UploadFile, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from typing import Literal
@@ -8,10 +8,13 @@ from app.core import config
 from app.services.editor_models import EditorDraft, Shot, srt_text, timeline_key
 from app.services.editor_pipeline import EditorPipeline
 from app.services.editor_service import EditorError, EditorService
+from app.services.editor_media import EditorMedia
+from app.services.editor_upload import BoundedMediaParser, UploadTooLarge
 
 router = APIRouter()
 pipeline = EditorPipeline(config.OUTPUTS_DIR)
 editor_service = EditorService(config.OUTPUTS_DIR, pipeline)
+media_service = EditorMedia(pipeline)
 
 
 def call(fn, *args):
@@ -26,6 +29,58 @@ def call(fn, *args):
 @router.get('/status')
 def status():
     return pipeline.capabilities()
+
+
+@router.get('/media')
+def imported_media():
+    return call(media_service.list_media)
+
+
+@router.post('/media', status_code=201)
+async def import_media(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    from starlette.datastructures import UploadFile as StarletteUploadFile
+    from starlette.formparsers import MultiPartException
+    from python_multipart.exceptions import MultipartParseError
+    try:
+        if not request.headers.get('content-type', '').lower().startswith('multipart/form-data;'):
+            raise HTTPException(400, 'ต้องส่งไฟล์แบบ multipart/form-data')
+        form = await BoundedMediaParser(request.headers, request.stream()).parse()
+    except UploadTooLarge as exc:
+        raise HTTPException(413, exc.message) from exc
+    except (MultiPartException, MultipartParseError) as exc:
+        raise HTTPException(400, getattr(exc, 'message', str(exc))) from exc
+    try:
+        file = form.get('file')
+        if not isinstance(file, StarletteUploadFile):
+            raise HTTPException(422, 'ต้องระบุ file')
+        try:
+            image_seconds = float(form.get('image_seconds', 5))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, 'image_seconds ต้องเป็นตัวเลข 1–30') from exc
+        if not 1 <= image_seconds <= 30:
+            raise HTTPException(422, 'image_seconds ต้องเป็นตัวเลข 1–30')
+        return await run_in_threadpool(call, media_service.import_file, file.filename or '', file.file, image_seconds)
+    finally:
+        await form.close()
+
+
+@router.get('/waveform')
+def waveform(path: str = Query(..., max_length=500)):
+    return call(media_service.waveform, path)
+
+
+@router.post('/preflight')
+def preflight(payload: EditorDraft):
+    return call(media_service.preflight, payload)
+
+
+@router.get('/fonts/{key}')
+def layer_font(key: Literal['thai', 'sans']):
+    path, _ = pipeline.layer_font(key)
+    if not path or not path.is_file():
+        raise HTTPException(404, 'ไม่พบฟอนต์สำหรับข้อความ')
+    return FileResponse(path, media_type='font/ttf')
 
 
 @router.get('/drafts')
@@ -111,6 +166,11 @@ def jobs():
 
 @router.post('/jobs', status_code=202)
 def create_job(payload: JobPayload):
+    if payload.kind == 'export':
+        saved = call(editor_service.get_draft, payload.draft_id)
+        result = call(media_service.preflight, EditorDraft.model_validate(saved))
+        if not result['ok']:
+            raise HTTPException(400, '\n'.join(result['errors']))
     return call(editor_service.submit, payload.draft_id, payload.kind)
 
 

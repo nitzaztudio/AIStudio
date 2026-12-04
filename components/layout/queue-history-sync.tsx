@@ -15,6 +15,7 @@
  */
 
 import * as React from 'react'
+import type { QueueTiming as importQueueTiming } from '@/lib/generation-timing'
 
 import { fetchGenerations, type QueueJobResponse } from '@/lib/backend'
 
@@ -22,7 +23,7 @@ const POLL_INTERVAL_MS = 3000
 
 const FINISHED_STATUSES = new Set(['DONE', 'CANCELLED', 'FAILED'])
 
-interface HistoryUpsertPayload {
+interface HistoryUpsertPayload extends importQueueTiming {
   project_id?: string | null
   id: string
   prompt: string
@@ -79,6 +80,9 @@ export function QueueHistorySync() {
             progress: job.progress,
             message: job.message,
             error: job.error ?? null,
+            timing_version: job.timing_version,
+            started_at: job.started_at,
+            finished_at: job.finished_at,
             created_at: job.created_at,
             updated_at: job.updated_at,
             reference_count: job.reference_count ?? 0,

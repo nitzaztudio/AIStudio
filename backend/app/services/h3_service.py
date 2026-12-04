@@ -448,7 +448,8 @@ def process_job(job: "QueueJob") -> None:
     job.message = "ตรวจสอบการเชื่อมต่อ ComfyUI"
     comfyui_client.get_system_stats()
 
-    effective_prompt = workflow_service.compose_generation_prompt(job.prompt, getattr(job, 'negative_prompt', None))
+    effective_prompt = workflow_service.compose_generation_prompt(
+        job.prompt, getattr(job, 'negative_prompt', None), getattr(job, 'dialogue', None))
 
     if workflow_type == WORKFLOW_T2V:
         job.message = "ประกอบ workflow T2V จาก template"

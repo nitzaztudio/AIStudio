@@ -24,6 +24,7 @@ from app.services import workflow_service
 from app.services.character_service import character_store, CharacterError
 from app.services.comfyui_client import ComfyUIError
 from app.services.queue_service import queue_service
+from app.services.story_models import Dialogue
 
 router = APIRouter()
 
@@ -39,6 +40,8 @@ class CreateGenerationRequest(BaseModel):
     """
     project_id: str | None = Field(default=None, pattern='^[A-Za-z0-9_-]{1,100}$')
     characters: list[CharacterSelection] = Field(default_factory=list, max_length=9)
+    dialogue: list[Dialogue] | None = Field(default=None, max_length=8,
+        description='Exact spoken lines from Story. An empty list forbids speech; null also forbids speech.')
     prompt: str = Field(..., min_length=1, description="prompt หลัก")
     negative_prompt: Optional[str] = Field(None, description="negative prompt")
     type: str = Field("REF2VID", description="ประเภทงาน เช่น REF2VID")
@@ -132,6 +135,7 @@ def create_generation(
 
     return queue_service.create_job(
         project_id=payload.project_id, characters=cast_snapshot,
+        dialogue=[line.model_dump() for line in (payload.dialogue or [])],
         prompt=payload.prompt,
         type_=wtype,
         resolution=payload.resolution,

@@ -105,6 +105,9 @@ class EditorService:
                 raise EditorError('ร่างมีซับหรือข้อมูลใหม่บน backend กรุณาโหลดร่างล่าสุดก่อนบันทึก เพื่อไม่เขียนทับข้อมูลใหม่', 409)
             for shot in draft.shots:
                 self.source(shot.path)
+            for layer in draft.layers:
+                if layer.kind == 'video':
+                    self.source(layer.path)
             for music in draft.music:
                 if not self.pipeline:
                     raise EditorError('บริการเสียงยังไม่พร้อม')
@@ -112,8 +115,12 @@ class EditorService:
             if draft.end_card:
                 self.end_card_path(draft.end_card.image)
             data = draft.model_dump()
-            if draft.subtitle_key != timeline_key(draft):
-                data.update(subtitles=[], subtitle_key=None, subtitle_duration=None, burn_subtitles=False)
+            if draft.subtitle_key == 'retimed-v1' and draft.subtitle_backup:
+                # Frontend explicitly mapped validated cue times to the new timeline.
+                data['subtitle_key'] = timeline_key(draft)
+            elif draft.subtitle_key != timeline_key(draft):
+                # Preserve editable text and original timing; never burn stale captions.
+                data.update(subtitle_key=None, burn_subtitles=False)
             data.update(id=id or uuid.uuid4().hex, created_at=previous['created_at'] if previous else now(),
                         updated_at=now(), revision=(previous.get('revision', 0) + 1) if previous else 1)
             self._write('drafts', data)
@@ -166,6 +173,12 @@ class EditorService:
             required = 'transcribe_ready' if kind == 'transcribe' else 'render_ready'
             if not caps.get(required):
                 raise EditorError('ระบบยังไม่พร้อม: ' + '; '.join(caps.get('issues', [])))
+            if kind == 'export':
+                for layer in draft.layers:
+                    if layer.kind == 'video':
+                        self.source(layer.path)
+                    elif layer.enabled and not caps.get('layers_ready'):
+                        raise EditorError('ข้อความต้องมี FFmpeg libass และฟอนต์ กรุณาตรวจการตั้งค่า')
             if kind == 'export' and draft.burn_subtitles:
                 if not caps.get('burn_ready'):
                     raise EditorError('การฝังซับต้องมี FFmpeg libass และฟอนต์ภาษาไทย')
@@ -263,7 +276,10 @@ class EditorService:
                                and draft['subtitles'] == job['snapshot']['subtitles']
                                and draft['subtitle_key'] == job['snapshot']['subtitle_key'])
                     if applied:
-                        draft.update(subtitles=result['segments'], subtitle_key=timeline_key(job['snapshot']),
+                        backup = draft.get('subtitle_backup') or (dict(subtitles=draft['subtitles'],
+                            duration=draft['subtitle_duration'], key=draft['subtitle_key'])
+                            if draft['subtitles'] and draft.get('subtitle_duration') else None)
+                        draft.update(subtitles=result['segments'], subtitle_key=timeline_key(job['snapshot']), subtitle_backup=backup,
                                      subtitle_duration=result['duration'], revision=draft['revision'] + 1, updated_at=now())
                         self._write('drafts', draft)
                     result['applied'] = applied

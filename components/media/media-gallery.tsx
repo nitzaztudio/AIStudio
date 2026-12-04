@@ -144,8 +144,7 @@ export function MediaGallery() {
 
   // project pick mode
   const [projects, setProjects] = React.useState<ProjectSummary[]>([])
-  const [loadingProjects, setLoadingProjects] = React.useState(false)
-  const [showProjectDropdown, setShowProjectDropdown] = React.useState(false)
+  const [loadedProjectId, setLoadedProjectId] = React.useState<string | null>(null)
   const [projectDropdownOpen, setProjectDropdownOpen] = React.useState(false)
   const [creatingProject, setCreatingProject] = React.useState(false)
   const [newProjectName, setNewProjectName] = React.useState('')
@@ -159,6 +158,7 @@ export function MediaGallery() {
   // ========================================
 
   const isPickMode = Boolean(pickForId)
+  const loadingProjects = isPickMode && loadedProjectId !== pickForId
   const pickTarget = React.useMemo(
     () => projects.find((p) => p.id === pickForId) ?? null,
     [projects, pickForId]
@@ -166,16 +166,18 @@ export function MediaGallery() {
 
   React.useEffect(() => {
     if (!isPickMode) return
-    setLoadingProjects(true)
+    let active = true
     fetchProjects()
       .then((list) => {
+        if (!active) return
         setProjects(list)
         if (pickForId && !list.some((p) => p.id === pickForId)) {
           setError(`ไม่พบโปรเจคปลายทาง id=${pickForId}`)
         }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'โหลดรายการโปรเจคไม่สำเร็จ'))
-      .finally(() => setLoadingProjects(false))
+      .catch((err) => { if (active) setError(err instanceof Error ? err.message : 'โหลดรายการโปรเจคไม่สำเร็จ') })
+      .finally(() => { if (active) setLoadedProjectId(pickForId) })
+    return () => { active = false }
   }, [isPickMode, pickForId])
 
   // close dropdown on outside click
@@ -194,19 +196,18 @@ export function MediaGallery() {
   // Load data
   // ========================================
 
-  const loadItems = React.useCallback(async (showSpinner = false) => {
-    if (showSpinner) setRefreshing(true)
-    try {
+  const loadItems = React.useCallback(() => {
+    return Promise.resolve().then(async () => {
       const response = await fetch('/api/history?limit=500', { method: 'GET', cache: 'no-store' })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       setItems((await response.json()) as MediaItem[])
       setError(null)
-    } catch (err) {
+    }).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : 'โหลดไม่สำเร็จ')
-    } finally {
+    }).finally(() => {
       setLoading(false)
       setRefreshing(false)
-    }
+    })
   }, [])
 
   React.useEffect(() => {
@@ -446,7 +447,8 @@ export function MediaGallery() {
 
       toast.success(`รวม ${selectedItems.length} คลิปสำเร็จ (${response.mode === 'copy' ? 'ไม่ encode ใหม่' : 'encode ใหม่'})`)
       exitSelectionMode()
-      await loadItems(true)
+      setRefreshing(true)
+      await loadItems()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'รวมคลิปไม่สำเร็จ')
     } finally {
@@ -512,7 +514,7 @@ export function MediaGallery() {
               </Button>
             )}
 
-            <Button variant="outline" size="sm" onClick={() => void loadItems(true)} disabled={refreshing}>
+            <Button variant="outline" size="sm" onClick={() => { setRefreshing(true); void loadItems() }} disabled={refreshing}>
               {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
               รีเฟรช
             </Button>

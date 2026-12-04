@@ -19,13 +19,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 
 import { prisma } from '@/lib/prisma'
+import { historyTiming, type QueueTiming } from '@/lib/generation-timing'
 
 
 /**
  * โครงสร้าง payload ที่ frontend ส่งมาจาก backend queue
  * หมายเหตุ: ใช้ snake_case ตามโครงสร้าง FastAPI response
  */
-interface HistoryUpsertPayload {
+interface HistoryUpsertPayload extends QueueTiming {
   project_id?: string | null
   id: string
   prompt: string
@@ -194,11 +195,8 @@ export async function POST(request: NextRequest) {
     const createdAt = safeDate(payload.created_at)
     const updatedAt = safeDate(payload.updated_at)
 
-    const durationMs = updatedAt.getTime() - createdAt.getTime()
-    const generationTime =
-      Number.isFinite(durationMs) && durationMs >= 0
-        ? Number((durationMs / 1000).toFixed(3))
-        : null
+    const timing = historyTiming(payload)
+    const generationTime = timing.totalTime
 
     const durationValue = normalizeDuration(payload.duration)
 
@@ -235,12 +233,20 @@ export async function POST(request: NextRequest) {
         (payload.status === 'FAILED' ? normalizeText(payload.message, 1000) : null),
 
       generationTime,
+      ...(timing.finishedAt ? timing : {}),
       vramUsed: null,
 
       createdAt,
-      completedAt: payload.status === 'DONE' ? updatedAt : null,
+      completedAt: payload.status === 'DONE' ? (timing.finishedAt ?? updatedAt) : null,
     }
 
+    const existing = !timing.finishedAt
+      ? await prisma.generation.findUnique({where:{id:payload.id},select:{finishedAt:true}})
+      : null
+    // Older clients may resync later updated_at values; retain precise terminal aliases.
+    const timingUpdate = timing.finishedAt
+      ? {...timing,generationTime,completedAt:recordData.completedAt}
+      : existing?.finishedAt ? {} : {generationTime,completedAt:recordData.completedAt}
     const saved = await prisma.generation.upsert({
       where: {
         id: payload.id,
@@ -259,8 +265,7 @@ export async function POST(request: NextRequest) {
         duration: recordData.duration,
         status: recordData.status,
         error: recordData.error,
-        generationTime: recordData.generationTime,
-        completedAt: recordData.completedAt,
+        ...timingUpdate,
       },
       create: recordData,
     })

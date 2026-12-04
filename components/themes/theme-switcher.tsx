@@ -22,14 +22,8 @@ import { cn } from '@/lib/utils'
 export function ThemeSwitcher() {
   const { theme, setTheme, themes } = useTheme()
 
-  const [mounted, setMounted] = React.useState(false)
   const [open, setOpen] = React.useState(false)
   const containerRef = React.useRef<HTMLDivElement>(null)
-
-  // กัน hydration mismatch
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
 
   // ปิด dropdown เมื่อคลิกนอกพื้นที่ หรือกด Escape
   React.useEffect(() => {
@@ -71,7 +65,7 @@ export function ThemeSwitcher() {
 
       {/* แผง dropdown รายการ theme */}
       <AnimatePresence>
-        {open && mounted && (
+        {open && (
           <motion.div
             role="menu"
             initial={{ opacity: 0, y: -6, scale: 0.97 }}
@@ -120,7 +114,7 @@ export function ThemeSwitcher() {
                       </span>
                     </span>
 
-                    {mounted && isActive && (
+                    {isActive && (
                       <Check className="h-4 w-4 shrink-0 text-primary" />
                     )}
                   </button>

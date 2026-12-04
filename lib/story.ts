@@ -1,8 +1,10 @@
 import { BACKEND_URL, type QueueJobResponse } from '@/lib/backend'
 import type { CharacterSelection } from '@/lib/characters'
-export interface StoryShot { id:string; title:string; action:string; camera:string; prompt:string; negative_prompt:string; dialogue:{speaker:string;text:string}[]; duration_seconds:number; characters:CharacterSelection[]; continuity_in:string; continuity_out:string; approved:boolean; review_token:string|null; job_id:string|null; produced_fingerprint:string|null }
-export interface StoryScene { id:string; title:string; summary:string; location:string; time_of_day:string; continuity_in:string; continuity_out:string; duration_seconds:number; shots:StoryShot[] }
-export interface StoryChapter { id:string; title:string; summary:string; duration_seconds:number; scenes:StoryScene[] }
+export type TakeReviewStatus = 'pending'|'passed'|'changes_requested'
+export interface StoryTake { job_id:string; created_at:string; fingerprint:string|null; status:string; seed:number|null; video_path:string|null; thumbnail_path:string|null; message:string; review_status:TakeReviewStatus; review_note:string; is_current?:boolean; snapshot:Record<string,unknown> }
+export interface StoryShot { id:string; title:string; action:string; camera:string; prompt:string; negative_prompt:string; dialogue:{speaker:string;text:string}[]; duration_seconds:number; characters:CharacterSelection[]; continuity_in:string; continuity_out:string; approved:boolean; review_token:string|null; job_id:string|null; produced_fingerprint:string|null; takes?:StoryTake[]; selected_take_id?:string|null }
+export interface StoryScene { id:string; title:string; summary:string; location:string; time_of_day:string; continuity_in:string; continuity_out:string; duration_seconds:number; shots:StoryShot[]; reference_names?:string[] }
+export interface StoryChapter { id:string; title:string; summary:string; duration_seconds:number; scenes:StoryScene[]; reference_names?:string[] }
 export interface StoryInput { title:string; premise:string; genre:string; target_minutes:number; shot_seconds:number; style:string; project_id:string|null; characters:CharacterSelection[]; resolution:string; aspect_ratio:string; synopsis:string; bible:string; chapters:StoryChapter[] }
 export interface StoryPlan extends StoryInput { id:string; revision:number; created_at:string; updated_at:string }
 export interface StorySummary { id:string; title:string; revision:number; updated_at:string; target_minutes:number }
@@ -28,5 +30,10 @@ export const saveStory=(plan:StoryInput,id?:string,revision=0)=>storyRequest<Sto
 export const writeStory=(id:string,request:StoryWrite)=>storyRequest<StoryJob>(`/${id}/write`,'POST',request)
 export const storyJobs=(id:string)=>storyRequest<StoryJob[]>(`/${id}/jobs`)
 export const cancelStoryJob=(id:string)=>storyRequest<StoryJob>(`/jobs/${id}/cancel`,'POST')
-export const produceStoryShot=(id:string,shotId:string,revision:number)=>storyRequest<{plan:StoryPlan;job:QueueJobResponse}>(`/${id}/shots/${shotId}/produce`,'POST',{revision})
+export const produceStoryShot=(id:string,shotId:string,revision:number,seed_mode:'new'|'same'='new')=>storyRequest<{plan:StoryPlan;job:QueueJobResponse}>(`/${id}/shots/${shotId}/produce`,'POST',{revision,seed_mode})
+export const selectStoryTake=(id:string,shotId:string,revision:number,job_id:string)=>storyRequest<StoryPlan>(`/${id}/shots/${shotId}/select-take`,'POST',{revision,job_id})
+export const reviewStoryTake=(id:string,shotId:string,revision:number,job_id:string,status:TakeReviewStatus,note:string)=>storyRequest<StoryPlan>(`/${id}/shots/${shotId}/review-take`,'POST',{revision,job_id,status,note})
+export const storyEditorInput=(id:string,revision:number)=>storyRequest<{title:string;project_id:string|null;shots:{path:string;label:string;volume:number}[]}>(`/${id}/editor-input`,'POST',{revision})
+export const selectedStoryTake=(shot:StoryShot)=>shot.takes?.find(t=>t.job_id===shot.selected_take_id)
+export const takeReviewLabels:Record<TakeReviewStatus,string>={pending:'รอตรวจ',passed:'ผ่าน',changes_requested:'ส่งแก้'}
 export async function getStoryVideoJob(id:string):Promise<QueueJobResponse>{const response=await fetch(`${BACKEND_URL}/api/generations/${encodeURIComponent(id)}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!response.ok)throw new Error('ไม่พบงานวิดีโอในคิวปัจจุบัน ตรวจได้จากหน้าประวัติ หรือสั่งผลิตช็อตนี้ใหม่');return response.json()}

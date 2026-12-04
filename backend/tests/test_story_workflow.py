@@ -41,6 +41,17 @@ class StoryWorkflowTests(unittest.TestCase):
         p=self.run_kind(p,'shots',scene_id=scene['id']);self.assertEqual(len(shots(p)),12)
         p=self.run_kind(p,'all');self.assertEqual(sum(s['duration_seconds'] for s in shots(p)),180)
         self.assertEqual(self.produced,[]);self.assertTrue(all(not s['approved'] for s in shots(p)))
+    def test_fractional_minutes_plan_with_integer_second_budgets(self):
+        p=self.run_kind(self.plan(target_minutes=0.5),'all')
+        self.assertEqual(sum(s['duration_seconds'] for s in shots(p)),30)
+    def test_story_sends_only_dialogue_field_as_authoritative_speech(self):
+        p=self.ready();s=shots(p)[0]
+        s.update(dialogue=[{'speaker':'มีนา','text':'ตกหนักจัง'}],negative_prompt='do not read this')
+        s.update(approved=True,review_token=uuid.uuid4().hex)
+        p=self.store.save_plan(p,p['id'])
+        self.store.produce(p['id'],s['id'],p['revision'])
+        self.assertEqual(self.produced[-1]['dialogue'],s['dialogue'])
+        self.assertNotIn('ตกหนักจัง',self.produced[-1]['prompt'])
     def test_cancel_after_batch_preserves_outline_and_resumes(self):
         p=self.plan();job=self.store.enqueue(p['id'],{'kind':'all','revision':p['revision']})
         calls=[]
@@ -80,7 +91,7 @@ class StoryWorkflowTests(unittest.TestCase):
         p=self.ready();s=shots(p)[0];s['dialogue']=[{'speaker':'มะลิ','text':'สวัสดีค่ะ'}]
         s['characters']=[{'id':'a'*32,'outfit':'Office (ชุดทำงานหลัก)'}]
         prompt=compose_prompt(p,s)
-        self.assertIn('สวัสดีค่ะ',prompt);self.assertNotIn('ชุดทำงานหลัก',prompt)
+        self.assertNotIn('สวัสดีค่ะ',prompt);self.assertNotIn('ชุดทำงานหลัก',prompt)
         self.assertIn('never speak',prompt);self.assertIn('office',prompt)
     def test_restart_and_malformed_ai_preserve_saved_work(self):
         p=self.plan();job=self.store.enqueue(p['id'],{'kind':'outline','revision':p['revision']})

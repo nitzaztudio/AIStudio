@@ -31,6 +31,7 @@ export interface AudioDraft {
 }
 
 export interface SceneDraft {
+  dialogue: { speaker: string; text: string }[]
   negativePrompt: string
   characters: CharacterSelection[]
   type: string
@@ -67,6 +68,7 @@ export function makeEmptyScene(): SceneDraft {
   return {
     type: 'T2V',
     characters: [],
+    dialogue: [],
     prompt: '',
     negativePrompt: '',
     duration: 5,
@@ -107,6 +109,12 @@ export function loadDraft(): ShortFilmDraft {
       const scene: SceneDraft = { ...empty, ...incoming }
 
       scene.negativePrompt = typeof scene.negativePrompt === 'string' ? scene.negativePrompt : ''
+      scene.dialogue = Array.isArray(scene.dialogue)
+        ? scene.dialogue.filter(line => line && typeof line.text === 'string').slice(0, 8).map(line => ({
+            speaker: typeof line.speaker === 'string' ? line.speaker.slice(0, 80) : '',
+            text: line.text.slice(0, 500),
+          }))
+        : []
       scene.characters = Array.isArray(scene.characters) ? scene.characters.filter(item => item && typeof item.id === 'string' && /^[a-f0-9]{32}$/.test(item.id)).slice(0,9).map(item => ({id:item.id,outfit:typeof item.outfit === 'string' ? item.outfit : ''})) : []
       if (!Array.isArray(scene.refImages)) scene.refImages = []
       if (!Array.isArray(scene.audioRefs)) scene.audioRefs = []

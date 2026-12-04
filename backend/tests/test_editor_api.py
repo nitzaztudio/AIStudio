@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.routers import editor
 from app.services.editor_service import EditorService
 from app.services.editor_pipeline import EditorPipeline
+from app.services.editor_media import EditorMedia
 
 
 class EditorApiTests(unittest.TestCase):
@@ -20,7 +21,8 @@ class EditorApiTests(unittest.TestCase):
         (self.root / 'videos/a.mp4').write_bytes(b'fixture')
         self.pipeline = EditorPipeline(self.root)
         self.store = EditorService(self.root, self.pipeline)
-        for name, value in [('editor_service', self.store), ('pipeline', self.pipeline)]:
+        self.media = EditorMedia(self.pipeline)
+        for name, value in [('editor_service', self.store), ('pipeline', self.pipeline), ('media_service', self.media)]:
             patcher = patch.object(editor, name, value)
             patcher.start(); self.addCleanup(patcher.stop)
         app = FastAPI()
@@ -66,7 +68,8 @@ class EditorApiTests(unittest.TestCase):
         response = self.client.post('/api/editor/drafts', json=payload)
         self.assertEqual(response.status_code, 201)
         draft = response.json()
-        with patch.object(self.pipeline, 'capabilities', return_value={'render_ready': True}):
+        with patch.object(self.pipeline, 'capabilities', return_value={'render_ready': True}), \
+                patch.object(self.media, 'preflight', return_value={'ok': True, 'errors': [], 'warnings': []}):
             job = self.client.post('/api/editor/jobs', json={'draft_id': draft['id'], 'kind': 'export'})
             self.assertEqual(job.status_code, 202)
         copied = self.client.post(f'/api/editor/drafts/{draft["id"]}/duplicate')
@@ -74,6 +77,31 @@ class EditorApiTests(unittest.TestCase):
         self.assertNotEqual(copied.json()['id'], draft['id'])
         self.assertEqual(self.client.post(f'/api/editor/jobs/{job.json()["id"]}/cancel').json()['status'], 'cancelled')
         self.assertEqual(self.client.get('/api/editor/jobs').status_code, 200)
+
+    def test_layers_persist_duplicate_and_snapshot_without_mutating_saved_jobs(self):
+        payload={'shots':[{'path':'videos/a.mp4'}], 'layers':[
+            {'kind':'video','path':'videos/a.mp4','start':0,'end':1},
+            {'kind':'text','text':'ข้อความไทย','start':0,'end':1}]}
+        response=self.client.post('/api/editor/drafts',json=payload)
+        self.assertEqual(response.status_code,201)
+        draft=response.json()
+        with patch.object(self.pipeline,'capabilities',return_value={'render_ready':True,'layers_ready':True}):
+            job=self.store.submit(draft['id'],'export')
+        draft['layers'][1]['text']='แก้แล้ว'
+        saved=self.client.put(f'/api/editor/drafts/{draft["id"]}',json=draft)
+        self.assertEqual(saved.status_code,200)
+        self.assertEqual(self.store.get_job(job['id'])['snapshot']['layers'][1]['text'],'ข้อความไทย')
+        copied=self.client.post(f'/api/editor/drafts/{draft["id"]}/duplicate').json()
+        self.assertEqual(copied['layers'],saved.json()['layers'])
+        draft=saved.json();draft['layers'][0]['path']='videos/missing.mp4'
+        self.assertEqual(self.client.put(f'/api/editor/drafts/{draft["id"]}',json=draft).status_code,404)
+
+    def test_text_requires_font_capability_and_font_paths_are_not_user_controlled(self):
+        draft=self.client.post('/api/editor/drafts',json={'shots':[{'path':'videos/a.mp4'}],
+                'layers':[{'kind':'text','text':'ทดสอบ'}]}).json()
+        with patch.object(self.pipeline,'capabilities',return_value={'render_ready':True,'layers_ready':False}):
+            self.assertEqual(self.client.post('/api/editor/jobs',json={'draft_id':draft['id'],'kind':'export'}).status_code,400)
+        self.assertEqual(self.client.get('/api/editor/fonts/secret').status_code,422)
 
     def test_invalid_inputs_and_no_partial_download(self):
         for payload in [{'shots': [{'path': '../secret.mp4'}]}, {'master_volume': -1}, {'end_card': {'image': '../secret', 'duration': 5}}]:

@@ -67,6 +67,8 @@ class QueueJob:
     error: Optional[str] = None
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime = field(default_factory=utc_now)
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
     engine: str = "comfyui-ref2va"
     comfyui_prompt_id: Optional[str] = None
     video_path: Optional[str] = None
@@ -76,6 +78,7 @@ class QueueJob:
     stage: Optional[str] = None
     project_id: Optional[str] = None
     characters: list[dict[str, Any]] = field(default_factory=list)
+    dialogue: Optional[list[dict[str, str]]] = None
 
 
 class QueueService:
@@ -88,6 +91,7 @@ class QueueService:
         self._lock = threading.RLock()
         self._worker: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        self.result_listeners = []
 
     def start_worker(self) -> None:
         """
@@ -121,6 +125,7 @@ class QueueService:
                     job.message = "ถูกหยุดเนื่องจาก backend ปิด/รีสตาร์ท"
                     job.stage = "cancelled"
                     job.updated_at = utc_now()
+                    self._finish_job(job)
 
     def create_job(
         self,
@@ -140,6 +145,7 @@ class QueueService:
         last_frame_name: Optional[str] = None,
         project_id: Optional[str] = None,
         characters: Optional[list[dict[str, Any]]] = None,
+        dialogue: Optional[list[dict[str, str]]] = None,
     ) -> dict[str, Any]:
         """
         สร้างงานใหม่เข้า queue
@@ -152,6 +158,7 @@ class QueueService:
             prompt=prompt.strip(),
             project_id=project_id,
             characters=characters or [],
+            dialogue=None if dialogue is None else [dict(line) for line in dialogue],
             negative_prompt=negative_prompt.strip() if negative_prompt else None,
             type=type_,
             resolution=resolution,
@@ -217,6 +224,7 @@ class QueueService:
             job.message = "ยกเลิกแล้ว"
             job.stage = "cancelled"
             job.updated_at = utc_now()
+            self._finish_job(job)
 
             return self._snapshot(job)
 
@@ -239,6 +247,7 @@ class QueueService:
                 job.message = "ถูกยกเลิกจากการลบงาน"
                 job.stage = "cancelled"
                 job.updated_at = utc_now()
+                self._finish_job(job)
 
             self._jobs.pop(job_id, None)
             return True
@@ -275,6 +284,7 @@ class QueueService:
                         job.message = "กำลังส่งงานเข้า ComfyUI"
                         job.stage = "starting"
                         job.updated_at = utc_now()
+                        job.started_at = job.updated_at
                         job_id = candidate_id
                         break
 
@@ -307,7 +317,7 @@ class QueueService:
                 with self._lock:
                     job = self._jobs.get(job_id)
 
-                    if job is not None:
+                    if job is not None and job.status == "RUNNING":
                         job.status = "FAILED"
                         job.error = f"{type(exc).__name__}: {exc}"
                         job.message = "ประมวลผลล้มเหลว ดู error ใน API /api/generations"
@@ -331,6 +341,20 @@ class QueueService:
 
                         job.updated_at = utc_now()
 
+                    if job is not None:
+                        self._finish_job(job)
+                        result = self._snapshot(job)
+                    else:
+                        result = None
+                # Avoid queue/story lock inversion; persistence must not require
+                # a browser polling the generation endpoint.
+                if result is not None:
+                    for listener in tuple(self.result_listeners):
+                        try:
+                            listener(result)
+                        except Exception:
+                            traceback.print_exc()
+
     @staticmethod
     def _generate_id() -> str:
         """
@@ -339,11 +363,24 @@ class QueueService:
         return str(uuid.uuid4())
 
     @staticmethod
+    def _finish_job(job: QueueJob) -> None:
+        if job.status in {'DONE', 'FAILED', 'CANCELLED'} and job.finished_at is None:
+            job.finished_at = utc_now()
+            job.updated_at = job.finished_at
+
+    @staticmethod
     def _snapshot(job: QueueJob) -> dict[str, Any]:
         """
         แปลง QueueJob เป็น dict สำหรับส่งกลับ API
         """
-        return asdict(job)
+        QueueService._finish_job(job)
+        end = job.finished_at or utc_now()
+        wait_end = job.started_at or end
+        seconds = lambda start, finish: round(max(0, (finish-start).total_seconds()), 3)
+        return {**asdict(job), 'timing_version': 1,
+                'queue_seconds': seconds(job.created_at, wait_end),
+                'processing_seconds': seconds(job.started_at, end) if job.started_at else (0 if job.finished_at else None),
+                'total_seconds': seconds(job.created_at, end)}
 
 
 # singleton instance สำหรับใช้ร่วมกันทั้ง backend

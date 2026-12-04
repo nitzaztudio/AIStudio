@@ -105,9 +105,8 @@ export function DashboardOverview() {
   const [loading, setLoading] = React.useState(true)
   const [refreshing, setRefreshing] = React.useState(false)
 
-  const load = React.useCallback(async (spin = false) => {
-    if (spin) setRefreshing(true)
-    try {
+  const load = React.useCallback(() => {
+    return Promise.resolve().then(async () => {
       const [gens, hist, projs, frs, sto] = await Promise.all([
         fetchGenerations(50),
         fetch('/api/history?limit=200', { cache: 'no-store' }).then((r) => (r.ok ? (r.json() as Promise<HistoryRow[]>) : [])),
@@ -122,12 +121,12 @@ export function DashboardOverview() {
       setFrames(frs.count)
       setStorage(sto)
       setVideos(hist.filter((h) => h.status === 'DONE' && h.videoPath).length)
-    } catch {
+    }).catch(() => {
       // ข้าม
-    } finally {
+    }).finally(() => {
       setLoading(false)
       setRefreshing(false)
-    }
+    })
   }, [])
 
   React.useEffect(() => {
@@ -189,7 +188,7 @@ export function DashboardOverview() {
               แดชบอร์ด
             </CardTitle>
 
-            <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={refreshing}>
+            <Button variant="outline" size="sm" onClick={() => { setRefreshing(true); void load() }} disabled={refreshing}>
               {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
               รีเฟรช
             </Button>

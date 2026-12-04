@@ -67,6 +67,11 @@ model Generation {
   
   // Metadata
   generationTime   Float?
+  queueTime        Float?
+  processingTime   Float?
+  totalTime        Float?
+  startedAt        DateTime?
+  finishedAt       DateTime?
   vramUsed         Float?
   
   createdAt        DateTime  @default(now())

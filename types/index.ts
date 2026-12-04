@@ -74,6 +74,11 @@ export interface Generation {
   status: GenStatus
   error?: string | null
   generationTime?: number | null
+  queueTime?: number | null
+  processingTime?: number | null
+  totalTime?: number | null
+  startedAt?: Date | null
+  finishedAt?: Date | null
   vramUsed?: number | null
   createdAt: Date
   completedAt?: Date | null

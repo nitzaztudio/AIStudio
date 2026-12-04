@@ -9,6 +9,8 @@
  * - ปุ่ม "ต่อคลิป" จาก Media/เฟรม ยัดลงช่อง First frame ให้อัตโนมัติ
  */
 
+import { DialogueEditor } from '@/components/studio/dialogue-editor'
+import { GenerationTiming } from '@/components/studio/generation-timing'
 import * as React from 'react'
 import {
   AlertCircle,
@@ -35,7 +37,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import {
-  BACKEND_URL,
   cancelGeneration,
   checkBackendHealth,
   clearFinishedGenerations,
@@ -139,31 +140,6 @@ interface FrameSlotValue {
   file?: File
   previewUrl: string
   label?: string
-}
-
-interface HistoryUpsertPayload {
-  project_id?: string | null
-  id: string
-  prompt: string
-  negative_prompt?: string | null
-  type: string
-  resolution: string
-  steps: number
-  seed: number
-  task_adapter?: string | null
-  lora_used?: string | null
-  status: string
-  progress: number
-  message?: string
-  error?: string | null
-  created_at: string
-  updated_at: string
-  reference_count?: number
-  reference_names?: string[]
-  video_path?: string | null
-  thumbnail_path?: string | null
-  output_filename?: string | null
-  duration?: number | null
 }
 
 // ========================================
@@ -330,6 +306,49 @@ export function GenerationForm() {
   }, [])
   const [prompt, setPrompt] = React.useState('')
   const [negativePrompt, setNegativePrompt] = React.useState('')
+  const [storyDialogue,setStoryDialogue] = React.useState<{speaker:string;text:string}[]|null>(null)
+  const [incomingPrompt, setIncomingPrompt] = React.useState<{id:string;prompt:string;dialogue:{speaker:string;text:string}[];negativePrompt?:string;expiresAt:number} | null>(null)
+  const handoffKey = 'h3-story-prompt-handoff-v3'
+  React.useEffect(() => {
+    const receive = (raw: string | null) => {
+      if (!raw) { setIncomingPrompt(null); return }
+      try {
+        const data = JSON.parse(raw)
+        if (typeof data.id === 'string' && typeof data.prompt === 'string' &&
+            data.prompt.trim() && Array.isArray(data.dialogue) && data.dialogue.length<=8 &&
+            data.dialogue.every((line:unknown)=>typeof line==='object'&&line!==null&&'speaker' in line&&typeof line.speaker==='string'&&'text' in line&&typeof line.text==='string') &&
+            (data.negativePrompt===undefined||typeof data.negativePrompt==='string') &&
+            typeof data.expiresAt === 'number' && data.expiresAt > Date.now()) {
+          setIncomingPrompt(data)
+        } else { setIncomingPrompt(null) }
+      } catch { setIncomingPrompt(null) }
+    }
+    const listener = (event: StorageEvent) => {
+      if (event.key === handoffKey) receive(event.newValue)
+    }
+    window.addEventListener('storage', listener)
+    try { receive(localStorage.getItem(handoffKey)) } catch { /* Storage unavailable. */ }
+    return () => window.removeEventListener('storage', listener)
+  }, [handoffKey])
+  const finishPromptHandoff = React.useCallback((apply: boolean) => {
+    if (!incomingPrompt) return
+    try {
+      const raw = localStorage.getItem(handoffKey)
+      const latest = raw ? JSON.parse(raw) : null
+      if (latest?.id !== incomingPrompt.id || incomingPrompt.expiresAt <= Date.now()) {
+        setIncomingPrompt(null)
+        toast.error('Prompt หมดอายุหรือถูกแทนที่แล้ว')
+        return
+      }
+      localStorage.removeItem(handoffKey)
+      if (apply) {
+        setPrompt(incomingPrompt.prompt)
+        setStoryDialogue(incomingPrompt.dialogue)
+        setNegativePrompt(incomingPrompt.negativePrompt??'')
+      }
+      setIncomingPrompt(null)
+    } catch { toast.error('ไม่สามารถรับ Prompt ได้') }
+  }, [incomingPrompt, handoffKey])
   const [type, setType] = React.useState<GenerationType>(DEFAULT_TYPE)
   const [resolution, setResolution] = React.useState<string>(DEFAULT_RESOLUTION)
   const [aspectRatio, setAspectRatio] = React.useState<string>(DEFAULT_ASPECT_RATIO)
@@ -376,19 +395,26 @@ export function GenerationForm() {
   // ========================================
 
   React.useEffect(() => {
-    const handoff = takeChainHandoff()
-    if (!handoff) return
+    // Defer consuming storage until the effect survives Strict Mode cleanup.
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      const handoff = takeChainHandoff()
+      if (!handoff) return
 
-    setType('FL2VA')
-    setPrompt(handoff.prompt)
-    setFirstFrame({
-      name: handoff.referenceName,
-      previewUrl: '',
-      label: handoff.sourceLabel,
+      setType('FL2VA')
+      setPrompt(handoff.prompt)
+      setStoryDialogue(null)
+      setFirstFrame({
+        name: handoff.referenceName,
+        previewUrl: '',
+        label: handoff.sourceLabel,
+      })
+      setError(null)
+
+      toast.success('แนบเฟรมสุดท้ายลงช่อง First frame แล้ว — ปรับ prompt แล้วกดสร้างได้เลย')
     })
-    setError(null)
-
-    toast.success('แนบเฟรมสุดท้ายลงช่อง First frame แล้ว — ปรับ prompt แล้วกดสร้างได้เลย')
+    return () => { active = false }
   }, [])
 
   
@@ -655,6 +681,7 @@ export function GenerationForm() {
       const job = await createGeneration({
         project_id: projectId || null, characters: cast,
         prompt: trimmedPrompt,
+        dialogue: storyDialogue,
         negative_prompt: (needsReference || isFl2va) ? negativePrompt.trim() || undefined : undefined,
         type,
         resolution,
@@ -735,6 +762,18 @@ export function GenerationForm() {
                 }
                 className="min-h-32 resize-y"
               />
+              <DialogueEditor value={storyDialogue ?? []} onChange={setStoryDialogue} />
+              {incomingPrompt !== null && (
+                <div className="flex flex-col gap-2 rounded-md border p-3">
+                  <p className="text-sm font-medium">Prompt จาก Story Planner</p>
+                  <p className="max-h-32 overflow-auto whitespace-pre-wrap text-xs">{incomingPrompt.prompt}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" onClick={() => finishPromptHandoff(true)}>Load Prompt</Button>
+                    <Button type="button" variant="outline" onClick={() => finishPromptHandoff(false)}>Dismiss</Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">แทนที่เฉพาะ Prompt ไม่เปลี่ยนการตั้งค่าและไม่สร้างวิดีโอ</p>
+                </div>
+              )}
               {isFl2va && firstFrame && lastFrame && (
                 <p className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary">
                   ใส่ทั้ง First + Last frame = โหมด interpolation (A→B) — เหมาะทำ transition
@@ -1220,6 +1259,7 @@ export function GenerationForm() {
                 variant="ghost"
                 onClick={() => {
                   setPrompt('')
+                  setStoryDialogue(null)
                   setNegativePrompt('')
                   setError(null)
                 }}
@@ -1335,7 +1375,8 @@ export function GenerationForm() {
                         <span>Res: {job.resolution}</span>
                         {job.aspect_ratio && <span>AR: {job.aspect_ratio}</span>}
                         <span>Step: {job.current_step ?? 0}/{job.total_steps ?? 6}</span>
-                        {job.duration != null && <span>Duration: {formatDuration(job.duration)}</span>}
+                        {job.duration != null && <span>ความยาวคลิป: {formatDuration(job.duration)}</span>}
+                        <GenerationTiming queue={job}/>
                         {(job.reference_count ?? 0) > 0 && <span>Refs: {job.reference_count}</span>}
                         {job.comfyui_prompt_id && (
                           <span className="font-mono text-[10px]">prompt: {job.comfyui_prompt_id.slice(0, 8)}…</span>

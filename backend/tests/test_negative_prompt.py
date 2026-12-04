@@ -6,14 +6,16 @@ from app.services import h3_service
 from app.services.workflow_service import compose_generation_prompt
 
 class NegativePromptTests(unittest.TestCase):
-    def test_empty_negative_preserves_original_prompt(self):
+    def test_empty_negative_keeps_visual_prompt_and_enforces_no_default_speech(self):
         for negative in (None,'','   '):
-            self.assertEqual(compose_generation_prompt('A scene',negative),'A scene')
+            result=compose_generation_prompt('A scene',negative)
+            self.assertIn('A scene', result.split('<spoken_dialogue>')[0])
+            self.assertIn('No spoken words', result.split('<spoken_dialogue>')[1])
 
     def test_negative_is_forwarded_as_explicit_avoidance_instructions(self):
         result=compose_generation_prompt('Continue the scene','  blurry, subtitles, face changes  ')
-        self.assertTrue(result.startswith('Continue the scene'))
-        self.assertIn('Avoid',result)
+        self.assertIn('Continue the scene',result)
+        self.assertIn('negative_visual_constraints',result)
         self.assertIn('blurry, subtitles, face changes',result)
 
     def test_fl2va_variants_send_avoidance_text_to_comfyui(self):

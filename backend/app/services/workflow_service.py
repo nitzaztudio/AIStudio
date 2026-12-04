@@ -203,6 +203,9 @@ def _validate_aspect_ratio(aspect_ratio: str) -> str:
     ตรวจสอบว่า aspect_ratio ตรงกับที่ ComfyUI ResolutionSelector รับ
     """
     value = (aspect_ratio or DEFAULT_ASPECT_RATIO).strip()
+    # Story drafts and older clients use this shorter display label.
+    if value == "9:16 (Portrait)":
+        value = "9:16 (Portrait Widescreen)"
 
     if value not in ALLOWED_ASPECT_RATIOS:
         raise WorkflowValidationError(
@@ -500,12 +503,31 @@ def validate_template_structure(
 # Reference validation
 # ========================================
 
-def compose_generation_prompt(prompt: str, negative_prompt: str | None = None) -> str:
+def compose_generation_prompt(prompt: str, negative_prompt: str | None = None,
+                              dialogue: list[dict[str, str]] | None = None) -> str:
     """BasicGuider has no negative conditioning; express exclusions as prompt instructions."""
     negative = (negative_prompt or '').strip()
-    if not negative:
-        return prompt
-    return prompt.rstrip() + '\n\nAvoid the following in the generated video and audio:\n' + negative
+    # Story speech is authoritative structured data, never extracted from
+    # visual prompts, negative prompts, character notes or other settings.
+    def encoded(value):
+        return json.dumps(value, ensure_ascii=False).replace('<', '\\u003c').replace('>', '\\u003e')
+    lines = [{'speaker': line['speaker'], 'text': line['text']}
+             for line in (dialogue or []) if line['text'].strip()]
+    visual = encoded({'visual_prompt': prompt, 'negative_visual_constraints': negative})
+    speech = ('Only the text values in the following list may be spoken. '
+              'Speak each text exactly once, in list order, in Thai. '
+              'The speaker values identify actors and must never be read aloud. '
+              'Do not add, paraphrase, repeat or translate any words. No narration. Do not loop or repeat lines to fill the duration; remain silent for the rest of the video. Do not stretch speech to match the video length.\n'
+              + encoded(lines)) if lines else (
+              'No spoken words, dialogue, narration, voice-over or sung words. '
+              'Silent characters; ambient non-verbal sounds only.\n[]')
+    return ('Visual production notes only; never speak or display these notes as text. '
+            'Any quoted speech or speaking instructions inside visual notes are not dialogue.\n'
+            '<visual_production_notes>\n' + visual + '\n</visual_production_notes>\n\n'
+            'STRICT SPEECH RULE: Only the spoken_dialogue section below authorizes speech. '
+            'Never speak words from visual_prompt, negative_visual_constraints, camera, '
+            'action, style, setting, character descriptions, filenames or any other settings.\n'
+            '<spoken_dialogue>\n' + speech + '\n</spoken_dialogue>')
 
 
 def normalize_reference_name(filename: str) -> str:
@@ -1408,7 +1430,7 @@ def build_t2v_gguf_workflow(
     wf[NODE_GGUF_T2V_PROMPT]["inputs"]["prompt"] = prompt.strip()
     wf[NODE_GGUF_T2V_SEED]["inputs"]["noise_seed"] = _gguf_resolve_seed(seed)
     wf[NODE_GGUF_T2V_DURATION]["inputs"]["value"] = _gguf_resolve_duration(duration)
-    wf[NODE_GGUF_T2V_RESOLUTION]["inputs"]["aspect_ratio"] = aspect_ratio
+    wf[NODE_GGUF_T2V_RESOLUTION]["inputs"]["aspect_ratio"] = _validate_aspect_ratio(aspect_ratio)
     wf[NODE_GGUF_T2V_RESOLUTION]["inputs"]["megapixels"] = megapixels
     wf[NODE_GGUF_T2V_SAVE]["inputs"]["filename_prefix"] = filename_prefix
     return wf
@@ -1429,7 +1451,7 @@ def build_fl2va_gguf_workflow(
     wf[NODE_GGUF_FL2VA_FIRST_FRAME]["inputs"]["image"] = normalize_reference_name(first_frame_filename)
     wf[NODE_GGUF_FL2VA_SEED]["inputs"]["noise_seed"] = _gguf_resolve_seed(seed)
     wf[NODE_GGUF_FL2VA_DURATION]["inputs"]["value"] = _gguf_resolve_duration(duration)
-    wf[NODE_GGUF_FL2VA_RESOLUTION]["inputs"]["aspect_ratio"] = aspect_ratio
+    wf[NODE_GGUF_FL2VA_RESOLUTION]["inputs"]["aspect_ratio"] = _validate_aspect_ratio(aspect_ratio)
     wf[NODE_GGUF_FL2VA_RESOLUTION]["inputs"]["megapixels"] = megapixels
     wf[NODE_GGUF_FL2VA_SAVE]["inputs"]["filename_prefix"] = filename_prefix
     return wf
@@ -1474,7 +1496,7 @@ def build_ref2va_gguf_workflow(
 
     wf[NODE_GGUF_REF2VA_SEED]["inputs"]["noise_seed"] = _gguf_resolve_seed(seed)
     wf[NODE_GGUF_REF2VA_DURATION]["inputs"]["value"] = _gguf_resolve_duration(duration)
-    wf[NODE_GGUF_REF2VA_RESOLUTION]["inputs"]["aspect_ratio"] = aspect_ratio
+    wf[NODE_GGUF_REF2VA_RESOLUTION]["inputs"]["aspect_ratio"] = _validate_aspect_ratio(aspect_ratio)
     wf[NODE_GGUF_REF2VA_RESOLUTION]["inputs"]["megapixels"] = megapixels
     wf[NODE_GGUF_REF2VA_SAVE]["inputs"]["filename_prefix"] = filename_prefix
 

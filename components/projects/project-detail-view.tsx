@@ -25,7 +25,6 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -94,9 +93,8 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
   const [expandedId, setExpandedId] = React.useState<string | null>(null)
   const [removingId, setRemovingId] = React.useState<string | null>(null)
 
-  const loadAll = React.useCallback(async (spin = false) => {
-    if (spin) setRefreshing(true)
-    try {
+  const loadAll = React.useCallback(() => {
+    return Promise.resolve().then(async () => {
       const [pRes, gRes] = await Promise.all([
         fetch(`/api/projects/${projectId}`, { cache: 'no-store' }),
         fetch(`/api/projects/${projectId}/generations`, { cache: 'no-store' }),
@@ -105,12 +103,12 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
       setProject((await pRes.json()) as ProjectDetail)
       setGenerations((await gRes.json()) as GenerationItem[])
       setError(null)
-    } catch (err) {
+    }).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : 'โหลดไม่สำเร็จ')
-    } finally {
+    }).finally(() => {
       setLoading(false)
       setRefreshing(false)
-    }
+    })
   }, [projectId])
 
   React.useEffect(() => {
@@ -164,7 +162,7 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
                 </Button>
               </Link>
 
-              <Button variant="outline" size="sm" onClick={() => void loadAll(true)} disabled={refreshing}>
+              <Button variant="outline" size="sm" onClick={() => { setRefreshing(true); void loadAll() }} disabled={refreshing}>
                 {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
                 รีเฟรช
               </Button>

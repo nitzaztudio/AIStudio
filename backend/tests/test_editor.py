@@ -85,7 +85,7 @@ class EditorTests(unittest.TestCase):
         data = EditorDraft.model_validate(saved)
         data.shots.append(data.shots[0].model_copy())
         result = self.store.save_draft(data, draft['id'])
-        self.assertEqual(result['subtitles'], [])
+        self.assertEqual(result['subtitles'][0]['text'], 'สวัสดี')
         self.assertIsNone(result['subtitle_key'])
 
     def test_immutable_jobs_and_stale_transcription(self):

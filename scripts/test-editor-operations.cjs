@@ -1,0 +1,36 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm')
+function load(path,deps={}){const context={exports:{},require:n=>deps[n]};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,context);return context.exports}
+const timeline=load('lib/editor-timeline.ts')
+const {trimClipEdge,EditorHistory,rebaseEditorSave,retimeEditorSubtitles}=load('lib/editor-operations.ts',{'./editor-timeline':timeline})
+const shot={path:'videos/a.mp4',label:'A',volume:1,trim_start:2,trim_end:8,speed:2}
+assert.equal(trimClipEdge(shot,'start',1,10,30).trim_start,4)
+assert.equal(trimClipEdge(shot,'end',99,10,30).trim_end,10)
+assert.ok(trimClipEdge(shot,'start',99,10,30).trim_start<=7.92+1e-6)
+assert.equal(trimClipEdge(shot,'start',-99,10,30).trim_start,0)
+const h=new EditorHistory();const baseline={title:'before'};h.begin(baseline)
+for(let i=0;i<100;i++)h.record(baseline)
+h.end(false);assert.equal(h.past.length,1);assert.equal(h.past[0],baseline)
+h.begin(baseline);h.record({title:'middle'});assert.equal(h.end(true),baseline);assert.equal(h.past.length,1)
+const snapshot={title:'A'},newer={title:'B'},saved={title:'A',id:'id',revision:3}
+assert.equal(rebaseEditorSave(snapshot,snapshot,saved),saved)
+assert.equal(rebaseEditorSave(snapshot,newer,saved).title,'B');assert.equal(rebaseEditorSave(snapshot,newer,saved).revision,3)
+const old={shots:[{...shot,trim_start:0,trim_end:10,speed:1}],fps:30,language:'th',subtitles:[{start:2,end:5,text:'hello'}],subtitle_key:'valid',subtitle_duration:10,burn_subtitles:true}
+const trimmed=retimeEditorSubtitles(old,{...old,shots:[{...old.shots[0],trim_start:3}]},{})
+assert.equal(trimmed.subtitles[0].start,0);assert.equal(trimmed.subtitles[0].end,2)
+assert.equal(trimmed.subtitle_backup.subtitles[0].start,2);assert.equal(trimmed.subtitle_key,'retimed-v1')
+const split=retimeEditorSubtitles(old,{...old,shots:[{...old.shots[0],trim_end:4},{...old.shots[0],trim_start:4}]},{})
+assert.equal(split.subtitles.length,2);assert.equal(split.subtitles[0].end,4);assert.equal(split.subtitles[1].start,4)
+const stale=retimeEditorSubtitles(old,{...old,language:'auto'},{})
+assert.equal(stale.subtitles[0].text,'hello');assert.equal(stale.subtitle_key,null);assert.equal(stale.burn_subtitles,false)
+const unknown=retimeEditorSubtitles({...old,shots:[{path:'a',volume:1}]},{...old,shots:[{path:'b',volume:1}]},{})
+assert.equal(unknown.subtitle_key,null);assert.equal(unknown.subtitles[0].text,'hello')
+const fast=retimeEditorSubtitles(old,{...old,shots:[{...old.shots[0],speed:2}]},{})
+assert.equal(fast.subtitles[0].start,1);assert.equal(fast.subtitles[0].end,2.5)
+const other={...old.shots[0],path:'videos/b.mp4'}
+const pair={...old,shots:[old.shots[0],other],subtitle_duration:20,subtitles:[...old.subtitles,{start:11,end:12,text:'B'}]}
+const reordered=retimeEditorSubtitles(pair,{...pair,shots:[other,old.shots[0]]},{})
+assert.equal(reordered.subtitles[0].text,'B');assert.equal(reordered.subtitles[0].start,1)
+assert.equal(reordered.subtitles[1].start,12)
+const ambiguous=retimeEditorSubtitles({...old,shots:[old.shots[0],old.shots[0]]},{...old,shots:[old.shots[0]]},{})
+assert.equal(ambiguous.subtitle_key,null);assert.equal(ambiguous.subtitles[0].text,'hello')
+console.log('PASS trim bounds/speed, gesture history, save rebasing, retimed captions and backups')

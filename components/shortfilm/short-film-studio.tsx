@@ -34,6 +34,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { PromptEnhanceDialog } from '@/components/studio/prompt-enhance-dialog'
+import { DialogueEditor } from '@/components/studio/dialogue-editor'
 import { DropZone } from '@/components/ui/drop-zone'
 import {
   concatVideos,
@@ -112,6 +113,7 @@ interface AudioState {
 }
 
 interface SceneState {
+  dialogue: SceneDraft['dialogue']
   negativePrompt: string
   characters: CharacterSelection[]
   type: SceneType
@@ -139,6 +141,7 @@ function draftToState(d: SceneDraft): SceneState {
   return {
     type: d.type as SceneType,
     characters: d.characters ?? [],
+    dialogue: d.dialogue ?? [],
     prompt: d.prompt,
     negativePrompt: d.negativePrompt ?? '',
     duration: d.duration,
@@ -170,6 +173,7 @@ function stateToDraft(s: SceneState): SceneDraft {
   return {
     type: s.type,
     characters: s.characters,
+    dialogue: s.dialogue,
     prompt: s.prompt,
     negativePrompt: s.negativePrompt,
     duration: s.duration,
@@ -422,6 +426,7 @@ function SceneCard(props: SceneCardProps) {
             placeholder="สิ่งที่ไม่อยากให้เกิด เช่น หน้าตาเปลี่ยน ภาพเบลอ ซับไตเติล" className="min-h-16 resize-y text-xs" />
           <p className="text-[11px] text-muted-foreground">รวมเป็นข้อควรหลีกเลี่ยงในคำสั่งสร้างวิดีโอของ H3</p>
         </div>
+        <DialogueEditor value={scene.dialogue ?? []} onChange={(dialogue) => onUpdate({ dialogue })} />
         {/* T2V: ไม่ต้องใช้รูป */}
         {isT2v && (
           <p className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2 text-center text-[10px] text-muted-foreground">
@@ -1014,6 +1019,7 @@ function ShortFilmEditor() {
     const base = {
       project_id: projectId || null, characters: scene.characters,
       prompt: scene.prompt.trim(),
+      dialogue: scene.dialogue,
       negative_prompt: scene.negativePrompt.trim() || undefined,
       type: scene.type,
       resolution: res,

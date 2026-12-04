@@ -18,6 +18,7 @@
  */
 
 import type { GenStatus } from '@/types'
+import type { QueueTiming } from '@/lib/generation-timing'
 
 /**
  * หา URL ของ FastAPI backend ตอน runtime
@@ -74,7 +75,7 @@ export interface BackendHealthResult {
 /**
  * โครงสร้างข้อมูลงาน 1 งานจาก backend queue
  */
-export interface QueueJobResponse {
+export interface QueueJobResponse extends QueueTiming {
   project_id?: string | null
   characters?: {id:string;name:string;outfit:string;voice_id?:string|null}[]
   id: string
@@ -115,6 +116,7 @@ export interface CreateGenerationPayload {
   project_id?: string | null
   characters?: {id:string;outfit:string}[]
   prompt: string
+  dialogue?: {speaker:string;text:string}[] | null
   negative_prompt?: string
   type: string
   resolution: string

@@ -29,7 +29,7 @@ def audio_filters(clip, duration, sample_rate=48000, volume=True):
     source_length = clip.trim_end-clip.trim_start if clip.trim_end is not None else duration*clip.speed
     filters = [f'aresample={sample_rate}', f'atrim=duration={source_length}', 'asetpts=PTS-STARTPTS', tempo(clip.speed), 'apad']
     if volume:
-        filters.append(f'volume={clip.volume}')
+        filters.append(f'volume={0 if clip.muted else clip.volume}')
         if clip.fade_in:
             filters.append(f'afade=t=in:st=0:d={min(clip.fade_in, duration)}')
         if clip.fade_out:
@@ -54,7 +54,7 @@ def video_filters(shot, width, height, fps, duration):
     return ','.join(filters)
 
 
-def output_size(info, aspect):
+def output_size(info, aspect, resolution='original'):
     width, height = info['width'] // 2 * 2, info['height'] // 2 * 2
     if aspect != 'original':
         a, b = map(int, aspect.split(':'))
@@ -62,4 +62,10 @@ def output_size(info, aspect):
         edge = min(1920, max(width, height))
         width, height = ((edge, edge*b/a) if a >= b else (edge*a/b, edge))
         width, height = max(2, math.floor(width/2)*2), max(2, math.floor(height/2)*2)
+    if resolution != 'original':
+        edge={'720p':1280,'1080p':1920}[resolution]
+        if aspect == '1:1': edge={'720p':720,'1080p':1080}[resolution]
+        ratio=info['width']/info['height'] if aspect == 'original' else a/b
+        width,height=(edge,edge/ratio) if ratio>=1 else (edge*ratio,edge)
+        width,height=max(2,round(width/2)*2),max(2,round(height/2)*2)
     return width, height
